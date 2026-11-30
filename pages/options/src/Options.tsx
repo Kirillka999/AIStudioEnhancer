@@ -1,12 +1,5 @@
-import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useStorage } from '@extension/shared';
-import {
-  BROWSER_BRIDGE_DEFAULTS,
-  browserBridgeStorage,
-  type BrowserBridgeSettings,
-} from '@extension/storage';
-import { buttonClass, Card, Field, inputClass, primaryButtonClass, RadioGroup, SavedTag, Toggle } from '@src/ui';
-import { removeFullAccess, requestFullAccess, useFullAccess } from '@src/access';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Card, Field, inputClass, primaryButtonClass, SavedTag } from '@src/ui';
 import { getConnectionStatus, getServerConfig, updateServerConfig, type ConnectionType } from '@src/mcp';
 
 const caution = 'text-xs leading-relaxed text-amber-600 dark:text-amber-500';
@@ -22,25 +15,6 @@ const useSavedFlash = () => {
   return { saved, flash };
 };
 
-const ToggleRow = ({
-  label,
-  hint,
-  checked,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  hint?: ReactNode;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (v: boolean) => void;
-}) => (
-  <div className="flex items-start justify-between gap-4">
-    <Field label={label} hint={hint} />
-    <Toggle label={label} checked={checked} disabled={disabled} onChange={onChange} />
-  </div>
-);
-
 const StatusDot = ({ state }: { state: boolean | null }) => (
   <span
     className={
@@ -50,57 +24,9 @@ const StatusDot = ({ state }: { state: boolean | null }) => (
   />
 );
 
-const OptionsInner = () => {
-  const settings = useStorage(browserBridgeStorage);
-  const { saved, flash } = useSavedFlash();
-
-  const update = useCallback(
-    (patch: Partial<BrowserBridgeSettings>) => {
-      void browserBridgeStorage.set(s => ({ ...s, ...patch }));
-      flash();
-    },
-    [flash],
-  );
-
+const Options = () => {
   const version = chrome.runtime.getManifest().version;
 
-  /* --- Browser access (<all_urls>) --- */
-  const hasAccess = useFullAccess();
-  const [accessNote, setAccessNote] = useState('');
-
-  const allowAccess = async () => {
-    setAccessNote('');
-    const granted = await requestFullAccess();
-    if (!granted) setAccessNote('Access was not allowed. Click Allow access to try again.');
-    return granted;
-  };
-
-  const revokeAccess = async () => {
-    await removeFullAccess();
-    update({ browserToolsEnabled: false, browserControlEnabled: false });
-  };
-
-  const toggleBrowserTools = async (next: boolean) => {
-    if (next && !hasAccess && !(await allowAccess())) return;
-    update({ browserToolsEnabled: next });
-  };
-
-  /* --- Capture shortcut --- */
-  const [shortcut, setShortcut] = useState<string | null>(null);
-  useEffect(() => {
-    chrome.commands.getAll().then(cmds => setShortcut(cmds.find(c => c.name === 'capture-page')?.shortcut || ''));
-  }, []);
-
-  /* --- Denylist --- */
-  const [denyInput, setDenyInput] = useState('');
-  const addDeny = () => {
-    const host = denyInput.trim().toLowerCase();
-    if (!host) return;
-    if (!settings.domainDenylist.includes(host)) update({ domainDenylist: [...settings.domainDenylist, host] });
-    setDenyInput('');
-  };
-
-  /* --- MCP server --- */
   const [uri, setUri] = useState('');
   const [ctype, setCtype] = useState<ConnectionType>('sse');
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -151,100 +77,9 @@ const OptionsInner = () => {
               <p className="text-xs text-neutral-500 dark:text-neutral-400">Settings · v{version}</p>
             </div>
           </div>
-          <SavedTag show={saved} />
         </header>
 
-        {/* 1. Browser access: the Chrome permission first, then what the AI may do with it */}
-        <Card
-          title="Browser access"
-          description="Lets SuperAssistant read your open tabs when you attach them or allow the AI to.">
-          <div
-            className={
-              'flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 ' +
-              (hasAccess
-                ? 'border-green-200 bg-green-50 dark:border-green-900/60 dark:bg-green-950/30'
-                : 'border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/30')
-            }>
-            <div className="flex items-center gap-2.5">
-              <StatusDot state={hasAccess} />
-              <div>
-                <p className="text-sm font-medium">
-                  {hasAccess === null ? 'Checking…' : hasAccess ? 'Access allowed' : 'Access not allowed'}
-                </p>
-                <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                  {hasAccess
-                    ? 'Tabs can be read. Sites in the block list below stay off limits.'
-                    : 'Your browser will ask you to confirm. Needed to attach tabs or use browser tools.'}
-                </p>
-              </div>
-            </div>
-            {hasAccess ? (
-              <button type="button" className={buttonClass} onClick={revokeAccess}>
-                Remove access
-              </button>
-            ) : (
-              <button type="button" className={primaryButtonClass} onClick={allowAccess} disabled={hasAccess === null}>
-                Allow access
-              </button>
-            )}
-          </div>
-          {accessNote ? <span className={caution}>{accessNote}</span> : null}
-
-          <ToggleRow
-            label="AI can read your tabs"
-            hint="Lets the AI list your tabs and read their pages using tools."
-            checked={settings.browserToolsEnabled && !!hasAccess}
-            onChange={toggleBrowserTools}
-          />
-          <ToggleRow
-            label="AI can control tabs"
-            hint={<span className={caution}>Open, close, navigate and focus tabs, not just read them.</span>}
-            checked={settings.browserControlEnabled}
-            disabled={!settings.browserToolsEnabled || !hasAccess}
-            onChange={v => update({ browserControlEnabled: v })}
-          />
-
-          <Field label="Blocked sites" hint="The AI can never read or touch these, e.g. mail.google.com.">
-            <div className="flex gap-2">
-              <input
-                className={inputClass}
-                placeholder="example.com"
-                value={denyInput}
-                onChange={e => setDenyInput(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addDeny();
-                  }
-                }}
-              />
-              <button type="button" className={buttonClass} onClick={addDeny}>
-                Add
-              </button>
-            </div>
-            {settings.domainDenylist.length > 0 ? (
-              <ul className="flex flex-wrap gap-2">
-                {settings.domainDenylist.map(host => (
-                  <li
-                    key={host}
-                    className="flex items-center gap-1.5 rounded-full bg-neutral-200 py-1 pl-3 pr-1.5 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
-                    {host}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${host}`}
-                      className="flex h-4 w-4 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-300 hover:text-neutral-800 dark:hover:bg-neutral-700 dark:hover:text-neutral-100"
-                      onClick={() => update({ domainDenylist: settings.domainDenylist.filter(h => h !== host) })}>
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </Field>
-        </Card>
-
-        {/* 2. MCP server */}
-        <Card title="MCP server" description="Where SuperAssistant finds your tools, usually the local proxy.">
+        <Card title="MCP server" description="Where AI Studio MCP finds your tools, usually the local proxy.">
           <Field label="Server URL">
             <div className="flex items-center gap-3">
               <input
@@ -274,88 +109,9 @@ const OptionsInner = () => {
             {mcpErr ? <span className={caution}>{mcpErr}</span> : null}
           </div>
         </Card>
-
-        {/* 3. Page capture */}
-        <Card title="Page capture" description="Send the page you are on to Google AI Studio with a keyboard shortcut.">
-          <Field label="Shortcut">
-            <div className="flex items-center gap-3">
-              <kbd className="rounded-md border border-neutral-300 bg-neutral-100 px-2.5 py-1 font-mono text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
-                {shortcut === null ? '…' : shortcut || 'Not set'}
-              </kbd>
-              <button
-                type="button"
-                className={buttonClass}
-                onClick={() => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' })}>
-                Change
-              </button>
-            </div>
-          </Field>
-
-          <Field label="Tab behavior">
-            <RadioGroup
-              name="openBehavior"
-              value={settings.openBehavior}
-              onChange={v => update({ openBehavior: v })}
-              options={[
-                { value: 'focus-existing', label: 'Use an open AI Studio tab if there is one' },
-                { value: 'always-new-tab', label: 'Always open a new tab' },
-              ]}
-            />
-          </Field>
-
-          <Field label="What to capture">
-            <RadioGroup
-              name="captureMode"
-              value={settings.captureMode}
-              onChange={v => update({ captureMode: v })}
-              options={[
-                { value: 'article', label: 'Main article' },
-                { value: 'full_text', label: 'All page text' },
-              ]}
-            />
-          </Field>
-
-          <ToggleRow
-            label="Send right away"
-            hint={<span className={caution}>Submits the message as soon as it is inserted.</span>}
-            checked={settings.autoSubmitCapture}
-            onChange={v => update({ autoSubmitCapture: v })}
-          />
-
-          <details className="group">
-            <summary className="cursor-pointer select-none text-sm font-medium text-neutral-800 dark:text-neutral-200">
-              Message template
-            </summary>
-            <div className="mt-3 flex flex-col gap-2">
-              <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                Placeholders: <code>{'{title}'}</code> <code>{'{url}'}</code> <code>{'{content}'}</code>
-              </span>
-              <textarea
-                className={`${inputClass} min-h-[140px] resize-y font-mono text-xs`}
-                value={settings.captureTemplate}
-                onChange={e => update({ captureTemplate: e.target.value })}
-                spellCheck={false}
-              />
-              <div>
-                <button
-                  type="button"
-                  className={buttonClass}
-                  onClick={() => update({ captureTemplate: BROWSER_BRIDGE_DEFAULTS.captureTemplate })}>
-                  Reset to default
-                </button>
-              </div>
-            </div>
-          </details>
-        </Card>
       </div>
     </div>
   );
 };
-
-const Options = () => (
-  <Suspense fallback={<div className="min-h-screen bg-neutral-50 dark:bg-neutral-950" />}>
-    <OptionsInner />
-  </Suspense>
-);
 
 export default Options;

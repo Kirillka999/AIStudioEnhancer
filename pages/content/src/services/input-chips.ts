@@ -1,13 +1,7 @@
 import type { AdapterPlugin, ChipAnchors } from '../plugins/plugin-types';
 import { createLogger } from '@extension/shared/lib/logger';
-import { useToolStore } from '../stores/tool.store';
-import { generateBrowserPrimer } from '../components/sidebar/Instructions/instructionGeneratorCompact';
 
 const logger = createLogger('InputChips');
-
-// Set true the first time an 'instructions' chip is flushed this page session. Once the model has
-// the full instructions, the browser primer is redundant, so we suppress it for the rest of the session.
-let instructionsFlushedThisSession = false;
 
 // Per-host refinements over the sampled theme (font/radius only — same idea as render_prescript's
 // HOST_OVERRIDES). Sampling is the base; these beat the sampled defaults where a host clashes.
@@ -275,9 +269,6 @@ class InputChipManager {
         this.renderBar();
         return;
       }
-      // Mark instructions as delivered for the session only after a successful insert, so the
-      // browser primer stops appearing once the model has the real instructions.
-      if (flushed.some(c => c.source === 'instructions')) instructionsFlushedThisSession = true;
       await new Promise(r => setTimeout(r, 300));
     } finally {
       this.flushing = false;
@@ -292,10 +283,7 @@ class InputChipManager {
 
   /**
    * Compose the appended payload with a fixed, deterministic section order regardless of chip
-   * insertion order. The user's typed text physically stays FIRST in the input (Lexical/Perplexity
-   * can't be reliably cleared), so this is prefixed with a divider and appended after it via insertText.
-   * Section order: 1) instructions, 2) browser primer (conditional), 3) context (tab-content then
-   * capture), 4) tool-results. Within a section: insertion order.
+   * insertion order.
    */
   private composePayload(flushed: Chip[]): string {
     const bySource = (s: ChipSource): Chip[] => flushed.filter(c => c.source === s);
@@ -303,16 +291,6 @@ class InputChipManager {
 
     const instructions = bySource('instructions');
     if (instructions.length) sections.push(instructions.map(c => c.text).join('\n\n'));
-
-    // Part 3: browser primer — only when the model got page/tab content but no instructions (this
-    // flush and none earlier this session), so it knows the browser tools exist.
-    const hasContext = flushed.some(c => c.source === 'tab-content' || c.source === 'capture');
-    if (hasContext && !instructions.length && !instructionsFlushedThisSession) {
-      const state = useToolStore.getState();
-      const enabled = state.availableTools.filter(t => state.isToolEnabled(t.name));
-      const primer = generateBrowserPrimer(enabled);
-      if (primer) sections.push(primer);
-    }
 
     const context = [...bySource('tab-content'), ...bySource('capture')];
     if (context.length) sections.push(context.map(c => `[Attached: ${c.label}]\n${c.text}`).join('\n\n'));

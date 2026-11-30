@@ -14,8 +14,7 @@
 // First sentence of a description, truncated to 120 chars.
 const oneLiner = (d?: string): string => (d || '').split(/(?<=[.!?])\s/)[0].slice(0, 120);
 
-// Shared jsonl call-format spec — used by both the full compact instructions and the
-// minimal browser primer so the format text never forks.
+// Shared jsonl call-format spec
 const CALL_FORMAT = `CALL FORMAT
 \`\`\`jsonl
 {"type": "function_call_start", "name": "TOOL_NAME", "call_id": 1}
@@ -24,38 +23,6 @@ const CALL_FORMAT = `CALL FORMAT
 {"type": "function_call_end", "call_id": 1}
 \`\`\`
 Scalar values inline; object/array values must be valid JSON.`;
-
-/**
- * Minimal primer emitted (invisibly, into the composed input payload) when a user attaches
- * page/tab content but never inserted the full MCP instructions. Tells the model it can drive
- * the browser via the same jsonl format, lists only the browser_* tools + the two discovery
- * meta-tools, and shows one example. Reuses CALL_FORMAT/oneLiner so nothing is forked.
- */
-export const generateBrowserPrimer = (tools: Array<{ name: string; description?: string }>): string => {
-  const browserTools = (tools || []).filter(t => t.name.startsWith('browser_'));
-  if (browserTools.length === 0) return '';
-  const index = browserTools.map(t => `- ${t.name} — ${oneLiner(t.description)}`).join('\n');
-  const example = browserTools[0].name;
-  const header = `[SuperAssistant browser tools — provided by the user's browser extension]
-The page/tab content below was attached by the user. You can also DRIVE the user's browser with the tools listed here: to use one, WRITE the jsonl block as plain text in your reply — writing the block IS the action. The extension runs it and pastes back a <function_result>. Independent calls may share one message (distinct incrementing call_ids; all results return together); a call that depends on a previous result goes in your next message. After your call(s), STOP and wait.`;
-  return `${header}
-
-${CALL_FORMAT}
-
-BROWSER TOOL INDEX (schemas fetched on demand)
-${index}
-- get_tool_schema — fetch a tool's exact input schema before calling if unsure of parameters.
-- tool_lookup — search these tools by keyword when you don't know the name.
-
-Example — fetch the schema, then call:
-\`\`\`jsonl
-{"type": "function_call_start", "name": "get_tool_schema", "call_id": 1}
-{"type": "parameter", "key": "names", "value": ["${example}"]}
-{"type": "function_call_end", "call_id": 1}
-\`\`\`
-(wait for the <function_result> with the schema, then call ${example} with call_id 2.)
-`;
-};
 
 export const generateInstructionsCompact = (
   tools: Array<{ name: string; schema: string; description: string }>,
@@ -103,14 +70,14 @@ These two run instantly and locally; use them freely.
 Example — look up a schema, then call the tool:
 \`\`\`jsonl
 {"type": "function_call_start", "name": "get_tool_schema", "call_id": 1}
-{"type": "parameter", "key": "names", "value": ["browser_read_tab"]}
+{"type": "parameter", "key": "names", "value": ["read_file"]}
 {"type": "function_call_end", "call_id": 1}
 \`\`\`
 (wait for the <function_result> giving the schema, then:)
 \`\`\`jsonl
-{"type": "function_call_start", "name": "browser_read_tab", "call_id": 2}
-{"type": "description", "text": "read the article the user is viewing"}
-{"type": "parameter", "key": "tabId", "value": 42}
+{"type": "function_call_start", "name": "read_file", "call_id": 2}
+{"type": "description", "text": "read the target file"}
+{"type": "parameter", "key": "path", "value": "/path/to/file.txt"}
 {"type": "function_call_end", "call_id": 2}
 \`\`\`
 

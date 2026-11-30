@@ -30,18 +30,8 @@ const manifest = {
   description: 'MCP tools for Google AI Studio',
   host_permissions: ['*://*.aistudio.google.com/*'],
 
-  permissions: ['storage', 'clipboardWrite', 'tabs', 'scripting', 'activeTab'],
-  optional_host_permissions: ['<all_urls>'],
+  permissions: ['storage', 'clipboardWrite', 'tabs'],
   options_page: 'options/index.html',
-  commands: {
-    'capture-page': {
-      suggested_key: {
-        default: 'Alt+Shift+A',
-        mac: 'Alt+Shift+A',
-      },
-      description: 'Send current page to Google AI Studio',
-    },
-  },
   background: {
     service_worker: 'background.js',
     type: 'module',

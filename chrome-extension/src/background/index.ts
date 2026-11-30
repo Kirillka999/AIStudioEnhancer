@@ -1,5 +1,5 @@
 import 'webextension-polyfill';
-import { exampleThemeStorage, browserBridgeStorage } from '@extension/storage';
+import { exampleThemeStorage } from '@extension/storage';
 import {
   runWithBackwardsCompatibility,
   isMcpServerConnected,
@@ -13,8 +13,6 @@ import {
   normalizeToolsFromPrimitives as normalizeTools,
   type TransportType,
 } from '../mcpclient/index';
-import { getBrowserTools, executeBrowserTool, listTabsRaw, readTabRaw } from './browser-tools';
-import { initCaptureFlow, handleContentReady } from './browser-tools/capture';
 import { initDevDebugBridge } from './dev-debug-bridge';
 
 // Import message types for type safety
@@ -559,39 +557,9 @@ initializeExtension()
 logger.debug('Background script loaded');
 logger.debug("Edit 'chrome-extension/src/background/index.ts' and save to reload.");
 
-// --- Browser Bridge wiring ---
-initCaptureFlow();
-
 if (import.meta.env.MODE === 'development') {
   initDevDebugBridge();
 }
-
-// When browser-bridge settings change (e.g. tools toggled on/off), re-broadcast the
-// merged tool list so the sidebar reflects the new toggle immediately.
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !changes['browser-bridge-settings']) return;
-  (async () => {
-    let mcpTools: any[] = [];
-    if (isMcpServerConnected()) {
-      try {
-        const primitives = await getPrimitivesWithBackwardsCompatibility(getServerUrl(), false, connectionType);
-        mcpTools = normalizeTools(primitives);
-      } catch (error) {
-        logger.warn('[Background] Could not refresh MCP tools on settings change:', error);
-      }
-    }
-    broadcastToolsUpdateToContentScripts(mcpTools);
-  })().catch(err => logger.error('[Background] Error broadcasting tools on settings change:', err));
-});
-
-// Granting browser access (from Settings or the access window) turns the AI browser tools on;
-// the user can still switch either toggle off afterwards.
-chrome.permissions.onAdded.addListener(p => {
-  if (!p.origins?.includes('<all_urls>')) return;
-  void browserBridgeStorage.set(s => ({ ...s, browserToolsEnabled: true, browserControlEnabled: true }));
-});
-
-let grantWindowId: number | undefined;
 
 // --- Enhanced Message Handling ---
 
@@ -604,72 +572,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     hasPayload: !!message.payload,
     from: sender.tab ? `tab-${sender.tab.id}` : 'extension'
   });
-
-  // Browser Bridge: content script announcing it's ready to receive a queued capture
-  if (message.type === 'browser-bridge:content-ready') {
-    handleContentReady(sender, sendResponse);
-    return true; // Async response
-  }
-
-  // Browser Bridge: user-initiated tab picker (NOT an AI tool call; not gated on browserToolsEnabled).
-  // Still enforces denylist / excluded hosts / <all_urls> via the shared raw helpers.
-  if (message.type === 'browser-bridge:list-tabs') {
-    (async () => {
-      const { domainDenylist } = await browserBridgeStorage.get();
-      const [tabs, hasAllUrls] = await Promise.all([
-        listTabsRaw(domainDenylist),
-        chrome.permissions.contains({ origins: ['<all_urls>'] }),
-      ]);
-      sendResponse({ success: true, tabs, senderTabId: sender.tab?.id, hasAllUrls });
-    })().catch(e => sendResponse({ success: false, error: String(e) }));
-    return true; // Async response
-  }
-
-  if (message.type === 'browser-bridge:get-tab-content') {
-    const { tabId, maxChars } = message.payload ?? {};
-    readTabRaw(Number(tabId), { maxChars })
-      .then(r => {
-        sendResponse(
-          r.ok
-            ? { success: true, title: r.title, url: r.url, content: r.content, truncated: r.truncated }
-            : { success: false, error: r.error, needsPermission: r.needsPermission },
-        );
-      })
-      .catch(e => sendResponse({ success: false, error: String(e) }));
-    return true; // Async response
-  }
-
-  // Content scripts can't call chrome.permissions.request, so open a small extension window
-  // centered over the sender's window; one click there brings up Chrome's own prompt.
-  if (message.type === 'browser-bridge:request-access') {
-    (async () => {
-      // Re-clicking "Allow access" focuses the open window instead of stacking another.
-      if (grantWindowId !== undefined) {
-        try {
-          await chrome.windows.update(grantWindowId, { focused: true });
-          return;
-        } catch {
-          grantWindowId = undefined; // closed since
-        }
-      }
-      const width = 420;
-      const height = 280;
-      const parent = sender.tab ? await chrome.windows.get(sender.tab.windowId) : undefined;
-      const left = parent?.left !== undefined ? Math.round(parent.left + ((parent.width ?? width) - width) / 2) : undefined;
-      const top = parent?.top !== undefined ? Math.round(parent.top + ((parent.height ?? height) - height) / 3) : undefined;
-      const win = await chrome.windows.create({
-        url: chrome.runtime.getURL('options/index.html#grant'),
-        type: 'popup',
-        width,
-        height,
-        left,
-        top,
-        focused: true,
-      });
-      grantWindowId = win?.id;
-    })().catch(e => logger.warn('[Background] Could not open access window:', e));
-    return false;
-  }
 
   /* ------------------------------------------------------------------ */
   /* MCP ContextBridge integration                                       */
@@ -713,15 +615,8 @@ async function handleMcpMessage(
           throw new Error('Tool name is required');
         }
 
-        // Virtual browser tools execute locally in the background, not over MCP.
-        const isBrowserTool = toolName.startsWith('browser_');
-        if (isBrowserTool) {
-          logger.debug(`Executing local browser tool: ${toolName}`);
-          result = await executeBrowserTool(toolName, args || {}, sender);
-        } else {
-          logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
-          result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName);
-        }
+        logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
+        result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName);
         logger.debug(`Tool call completed: ${toolName}`);
         break;
       }
@@ -754,13 +649,10 @@ async function handleMcpMessage(
           logger.debug(`Returning ${mcpTools.length} normalized tools to content script`);
         } catch (error) {
           logger.error('[Background] Error getting tools:', error);
-          // Keep going with an empty MCP list so virtual browser tools still surface.
           mcpTools = [];
         }
 
-        // Merge virtual browser tools (gated on browserToolsEnabled) even when MCP is down.
-        const browserTools = await getBrowserTools();
-        result = [...mcpTools, ...browserTools];
+        result = mcpTools;
         break;
       }
 
@@ -1016,9 +908,7 @@ function broadcastConnectionStatusToContentScripts(isConnected: boolean, error?:
  * @param tools - Array of available MCP tools
  */
 async function broadcastToolsUpdateToContentScripts(mcpTools: any[]) {
-  // Always fold in the virtual browser tools (gated internally on settings).
-  const browserTools = await getBrowserTools();
-  const tools = [...mcpTools, ...browserTools];
+  const tools = [...mcpTools];
   logger.debug(`Broadcasting tools update to content scripts: ${tools.length} tools`);
 
   const broadcastMessage: BaseMessage & { payload: ToolUpdateBroadcast } = {

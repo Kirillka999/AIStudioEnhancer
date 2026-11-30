@@ -1,2 +1,1 @@
 export * from './exampleThemeStorage.js';
-export * from './browserBridgeStorage.js';

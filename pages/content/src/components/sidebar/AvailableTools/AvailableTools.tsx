@@ -187,9 +187,6 @@ const AvailableTools: React.FC<AvailableToolsProps> = ({ tools, onExecute, onRef
       if (META_TOOLS.has(tool.name)) {
         groupName = 'Discovery';
         displayName = tool.name;
-      } else if (tool.name.startsWith('browser_')) {
-        groupName = 'Browser';
-        displayName = tool.name;
       } else if (dotIndex > 0) {
         groupName = tool.name.substring(0, dotIndex);
         displayName = tool.name.substring(dotIndex + 1);
