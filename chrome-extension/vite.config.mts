@@ -47,6 +47,7 @@ export default defineConfig({
     reportCompressedSize: IS_PROD,
     watch: watchOption,
     rollupOptions: {
+      cache: false,
       external: ['chrome'],
     },
   },

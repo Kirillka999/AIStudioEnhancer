@@ -15,7 +15,6 @@ import {
   analyzeJSONSegment,
 } from '../parser/jsonFunctionParser';
 import { createLogger } from '@extension/shared/lib/logger';
-import { telemetry } from '../../../utils/telemetry';
 
 // Define custom property for tracking scroll state
 
@@ -1174,7 +1173,6 @@ const AutoExecutionUtils = {
             execChain = execChain
               .then(async () => {
                 try {
-                  telemetry('auto_execute');
                   blockToSettle.querySelector<HTMLButtonElement>('.execute-button')?.click();
                   await waitForSettled(blockToSettle);
                 } catch (e) {
@@ -1419,7 +1417,6 @@ const renderCard = (
       // insertBefore(card, block) in segment order stacks card0..cardN above the hidden pre.
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
-      telemetry('card');
       block.style.display = 'none';
     } else {
       return;
@@ -1808,7 +1805,6 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
     if (block.parentNode) {
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
-      telemetry('card');
       block.style.display = 'none';
     } else {
       if (CONFIG.debug) logger.warn('Function call block has no parent element, cannot insert rendered block');

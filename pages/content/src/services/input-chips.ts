@@ -2,7 +2,6 @@ import type { AdapterPlugin, ChipAnchors } from '../plugins/plugin-types';
 import { createLogger } from '@extension/shared/lib/logger';
 import { useToolStore } from '../stores/tool.store';
 import { generateBrowserPrimer } from '../components/sidebar/Instructions/instructionGeneratorCompact';
-import { telemetry } from '../utils/telemetry';
 
 const logger = createLogger('InputChips');
 
@@ -13,11 +12,7 @@ let instructionsFlushedThisSession = false;
 // Per-host refinements over the sampled theme (font/radius only — same idea as render_prescript's
 // HOST_OVERRIDES). Sampling is the base; these beat the sampled defaults where a host clashes.
 const CHIP_HOST_OVERRIDES: Record<string, { font?: string; radius?: string }> = {
-  'gemini.google.com': { font: "'Google Sans', Roboto, sans-serif", radius: '14px' },
   'aistudio.google.com': { font: "'Google Sans', Roboto, sans-serif", radius: '12px' },
-  'www.perplexity.ai': { font: "'FK Grotesk Neue', ui-sans-serif, sans-serif", radius: '10px' },
-  'perplexity.ai': { font: "'FK Grotesk Neue', ui-sans-serif, sans-serif", radius: '10px' },
-  'openrouter.ai': { radius: '8px' },
 };
 
 // --- host color sampling (native theming) -------------------------------
@@ -258,7 +253,6 @@ class InputChipManager {
     this.ensureUI(anchors);
     this.ensureListeners();
     this.ensureWatchdog();
-    telemetry('chip');
     return true;
   }
 

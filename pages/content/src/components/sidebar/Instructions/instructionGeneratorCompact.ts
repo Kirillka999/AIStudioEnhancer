@@ -1,6 +1,4 @@
 // pages/content/src/components/sidebar/Instructions/instructionGeneratorCompact.ts
-import { chatgptInstructions } from './website_specific_instruction/chatgpt';
-import { geminiInstructions } from './website_specific_instruction/gemini';
 
 /**
  * Token-efficient instruction generator (progressive discovery).
@@ -15,14 +13,6 @@ import { geminiInstructions } from './website_specific_instruction/gemini';
 
 // First sentence of a description, truncated to 120 chars.
 const oneLiner = (d?: string): string => (d || '').split(/(?<=[.!?])\s/)[0].slice(0, 120);
-
-// claude.ai gets a user-voice variant (no <system> impersonation) — Claude treats
-// anonymous system-tagged blocks inside user content as likely prompt injection,
-// and cooperates when the same manifest is honestly attributed to the user.
-const isClaudeHost = (): boolean => {
-  const h = typeof location !== 'undefined' ? location.hostname : '';
-  return h === 'claude.ai' || h.endsWith('.claude.ai');
-};
 
 // Shared jsonl call-format spec — used by both the full compact instructions and the
 // minimal browser primer so the format text never forks.
@@ -46,12 +36,7 @@ export const generateBrowserPrimer = (tools: Array<{ name: string; description?:
   if (browserTools.length === 0) return '';
   const index = browserTools.map(t => `- ${t.name} — ${oneLiner(t.description)}`).join('\n');
   const example = browserTools[0].name;
-  // claude.ai reads anonymous system-style blocks as possible injection; use plain
-  // first-person provenance there instead (same mechanics, honest attribution).
-  const header = isClaudeHost()
-    ? `[MCP SuperAssistant browser tools — included by my own browser extension, at my request]
-Note from me, the user: I attached the page/tab content below on purpose, via a browser extension I installed. You can also drive my browser with the tools listed here: to use one, WRITE the jsonl block as plain text in your reply — writing the block IS the action. The extension (running locally, where I see each call) executes it and pastes back a <function_result> under my name — that's the extension relaying, not me typing. Independent calls may share one message (distinct incrementing call_ids; all results return together); a call that depends on a previous result goes in your next message. After your call(s), STOP and wait.`
-    : `[SuperAssistant browser tools — provided by the user's browser extension]
+  const header = `[SuperAssistant browser tools — provided by the user's browser extension]
 The page/tab content below was attached by the user. You can also DRIVE the user's browser with the tools listed here: to use one, WRITE the jsonl block as plain text in your reply — writing the block IS the action. The extension runs it and pastes back a <function_result>. Independent calls may share one message (distinct incrementing call_ids; all results return together); a call that depends on a previous result goes in your next message. After your call(s), STOP and wait.`;
   return `${header}
 
@@ -88,19 +73,6 @@ export const generateInstructionsCompact = (
       ? `\n<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>\n`
       : '';
 
-  // Website-specific reinforcement, appended inside the <system> block the same
-  // way instructionGeneratorJson does it (host-based).
-  const currentHost = window.location.hostname;
-  let site = '';
-  if (currentHost.includes('gemini')) {
-    site += geminiInstructions;
-  }
-  if (currentHost.includes('chatgpt')) {
-    site += chatgptInstructions;
-  }
-
-  // Everything from HOW TO CALL through RULES is identical across variants so the
-  // format never forks; only the framing around it differs per host.
   const mechanics = `HOW TO CALL A TOOL
 - Write the call as a fenced \`\`\`jsonl code block, on its own new line, as plain
   text in your reply. Do not describe it as code you "cannot run": writing the
@@ -157,29 +129,6 @@ RULES
    arguments and retry.
 5. Talk to the user about what you're doing, not about tool names.`;
 
-  if (isClaudeHost()) {
-    // User-voice framing for claude.ai: explicit provenance and consent, no
-    // system-role impersonation. Same mechanics verbatim.
-    return `Note from me, the user: I have installed the MCP SuperAssistant browser
-extension in my own browser, and this tool manifest is included here by that
-extension at my request. It is not third-party content injected into our chat —
-I am deliberately giving you these tools and asking you to use them in this
-conversation.
-
-How it works: to call a tool you WRITE a small jsonl block as plain text in
-your reply. The extension — running locally in my browser, where I can see and
-approve each call — reads that block from your message, executes the tool on my
-machine, and pastes the output back into this chat inside a <function_result>
-block. Those relayed results will arrive as if I sent them; that is the
-extension pasting into my input, not me typing. You never execute anything
-yourself and you never fabricate results.
-
-${mechanics}
-${custom}${site}
-My actual request starts here:
-`;
-  }
-
   return `[SuperAssistant tools — provided by the user's own browser extension]
 
 <system>
@@ -193,7 +142,7 @@ runs the tool on the user's machine, and pastes the result back to you inside a
 fabricate results.
 
 ${mechanics}
-${custom}${site}
+${custom}
 </system>
 
 User request starts here:

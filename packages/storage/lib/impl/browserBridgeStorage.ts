@@ -1,19 +1,7 @@
 import type { BaseStorage } from '../base/index.js';
 import { createStorage, StorageEnum } from '../base/index.js';
 
-export type AiPlatformId =
-  | 'gemini'
-  | 'chatgpt'
-  | 'perplexity'
-  | 'grok'
-  | 'aistudio'
-  | 'deepseek'
-  | 'mistral'
-  | 'kimi'
-  | 'qwen'
-  | 't3chat'
-  | 'openrouter'
-  | 'zchat';
+export type AiPlatformId = 'aistudio';
 
 export interface AiPlatformDef {
   id: AiPlatformId;
@@ -25,77 +13,11 @@ export interface AiPlatformDef {
 }
 
 export const AI_PLATFORMS: Record<AiPlatformId, AiPlatformDef> = {
-  gemini: {
-    id: 'gemini',
-    label: 'Google Gemini',
-    newChatUrl: 'https://gemini.google.com/app',
-    hostPatterns: ['gemini.google.com'],
-  },
-  chatgpt: {
-    id: 'chatgpt',
-    label: 'ChatGPT',
-    newChatUrl: 'https://chatgpt.com/',
-    hostPatterns: ['chatgpt.com', 'chat.openai.com'],
-  },
-  perplexity: {
-    id: 'perplexity',
-    label: 'Perplexity',
-    newChatUrl: 'https://www.perplexity.ai/',
-    hostPatterns: ['perplexity.ai'],
-  },
-  grok: {
-    id: 'grok',
-    label: 'Grok',
-    newChatUrl: 'https://grok.com/',
-    hostPatterns: ['grok.com'],
-  },
   aistudio: {
     id: 'aistudio',
     label: 'Google AI Studio',
     newChatUrl: 'https://aistudio.google.com/prompts/new_chat',
     hostPatterns: ['aistudio.google.com'],
-  },
-  deepseek: {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    newChatUrl: 'https://chat.deepseek.com/',
-    hostPatterns: ['chat.deepseek.com'],
-  },
-  mistral: {
-    id: 'mistral',
-    label: 'Mistral (Le Chat)',
-    newChatUrl: 'https://chat.mistral.ai/chat',
-    hostPatterns: ['chat.mistral.ai'],
-  },
-  kimi: {
-    id: 'kimi',
-    label: 'Kimi',
-    newChatUrl: 'https://www.kimi.com/',
-    hostPatterns: ['kimi.com'],
-  },
-  qwen: {
-    id: 'qwen',
-    label: 'Qwen Chat',
-    newChatUrl: 'https://chat.qwen.ai/',
-    hostPatterns: ['chat.qwen.ai'],
-  },
-  t3chat: {
-    id: 't3chat',
-    label: 'T3 Chat',
-    newChatUrl: 'https://t3.chat/chat',
-    hostPatterns: ['t3.chat'],
-  },
-  openrouter: {
-    id: 'openrouter',
-    label: 'OpenRouter Chat',
-    newChatUrl: 'https://openrouter.ai/chat',
-    hostPatterns: ['openrouter.ai'],
-  },
-  zchat: {
-    id: 'zchat',
-    label: 'Z Chat',
-    newChatUrl: 'https://chat.z.ai/',
-    hostPatterns: ['chat.z.ai'],
   },
 };
 
@@ -119,7 +41,7 @@ export interface BrowserBridgeSettings {
 }
 
 export const BROWSER_BRIDGE_DEFAULTS: BrowserBridgeSettings = {
-  defaultAiPlatform: 'gemini',
+  defaultAiPlatform: 'aistudio',
   openBehavior: 'focus-existing',
   captureMode: 'article',
   captureTemplate: [

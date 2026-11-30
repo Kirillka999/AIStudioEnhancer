@@ -1,7 +1,5 @@
 // pages/content/src/utils/instructionGenerator.ts
 import { jsonSchemaToCsn } from './schema_converter';
-import { chatgptInstructions } from './website_specific_instruction/chatgpt';
-import { geminiInstructions } from './website_specific_instruction/gemini';
 import { createLogger } from '@extension/shared/lib/logger';
 
 /**
@@ -126,22 +124,6 @@ Do not use <thoughts> tag in your output, that is just output format reference t
 
 
 `;
-
-  // Add website-specific instructions based on the current site
-  //# Gemini-Specific Instructions
-  const currentHost = window.location.hostname;
-  if (currentHost.includes('gemini')) {
-    instructions += geminiInstructions;
-  }
-
-  //# ChatGPT-Specific Instructions
-  if (currentHost.includes('chatgpt')) {
-    instructions += chatgptInstructions;
-  }
-
-  // instructions += 'To use an MCP tool, wrap your tool call in `<use_mcp_tool>` tags like this:\n\n';
-  // instructions +=
-  //   '```\n<use_mcp_tool>\n{\n  "tool": "toolName",\n  "args": {\n    "param1": "value1",\n    "param2": "value2"\n  }\n}\n</use_mcp_tool>\n```\n\n';
 
   // Add a table explaining the compressed notation for schemas
   compressed_schema_notation += `## Compressed Schema Notation Documentation

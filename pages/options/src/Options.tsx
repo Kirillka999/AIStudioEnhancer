@@ -1,14 +1,12 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStorage } from '@extension/shared';
 import {
-  AI_PLATFORMS,
   BROWSER_BRIDGE_DEFAULTS,
   browserBridgeStorage,
-  telemetryStorage,
   type BrowserBridgeSettings,
 } from '@extension/storage';
 import { buttonClass, Card, Field, inputClass, primaryButtonClass, RadioGroup, SavedTag, Toggle } from '@src/ui';
-import { removeFullAccess, requestDataConsent, requestFullAccess, useDataConsent, useFullAccess } from '@src/access';
+import { removeFullAccess, requestFullAccess, useFullAccess } from '@src/access';
 import { getConnectionStatus, getServerConfig, updateServerConfig, type ConnectionType } from '@src/mcp';
 
 const caution = 'text-xs leading-relaxed text-amber-600 dark:text-amber-500';
@@ -54,7 +52,6 @@ const StatusDot = ({ state }: { state: boolean | null }) => (
 
 const OptionsInner = () => {
   const settings = useStorage(browserBridgeStorage);
-  const telemetrySettings = useStorage(telemetryStorage);
   const { saved, flash } = useSavedFlash();
 
   const update = useCallback(
@@ -69,7 +66,6 @@ const OptionsInner = () => {
 
   /* --- Browser access (<all_urls>) --- */
   const hasAccess = useFullAccess();
-  const dataConsent = useDataConsent();
   const [accessNote, setAccessNote] = useState('');
 
   const allowAccess = async () => {
@@ -151,7 +147,7 @@ const OptionsInner = () => {
           <div className="flex items-center gap-3">
             <img src="/icon-34.png" alt="" className="h-8 w-8" />
             <div>
-              <h1 className="text-lg font-semibold">MCP SuperAssistant</h1>
+              <h1 className="text-lg font-semibold">AI Studio MCP</h1>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">Settings · v{version}</p>
             </div>
           </div>
@@ -280,7 +276,7 @@ const OptionsInner = () => {
         </Card>
 
         {/* 3. Page capture */}
-        <Card title="Page capture" description="Send the page you are on to an AI chat with a keyboard shortcut.">
+        <Card title="Page capture" description="Send the page you are on to Google AI Studio with a keyboard shortcut.">
           <Field label="Shortcut">
             <div className="flex items-center gap-3">
               <kbd className="rounded-md border border-neutral-300 bg-neutral-100 px-2.5 py-1 font-mono text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
@@ -295,25 +291,13 @@ const OptionsInner = () => {
             </div>
           </Field>
 
-          <Field label="Send to">
-            <select
-              className={inputClass}
-              value={settings.defaultAiPlatform}
-              onChange={e =>
-                update({ defaultAiPlatform: e.target.value as BrowserBridgeSettings['defaultAiPlatform'] })
-              }>
-              {Object.values(AI_PLATFORMS).map(p => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+          <Field label="Tab behavior">
             <RadioGroup
               name="openBehavior"
               value={settings.openBehavior}
               onChange={v => update({ openBehavior: v })}
               options={[
-                { value: 'focus-existing', label: 'Use an open tab if there is one' },
+                { value: 'focus-existing', label: 'Use an open AI Studio tab if there is one' },
                 { value: 'always-new-tab', label: 'Always open a new tab' },
               ]}
             />
@@ -362,29 +346,6 @@ const OptionsInner = () => {
               </div>
             </div>
           </details>
-        </Card>
-
-        {/* 4. Usage statistics (opt-out) */}
-        <Card title="Usage statistics" description="Anonymous counts that show which features and sites are used.">
-          <ToggleRow
-            label="Share anonymous usage statistics"
-            hint="Sends a random install id, the extension version, your browser and OS, which supported AI sites you used and how many times each feature ran. Never sends chat content, page content, URLs, tool names or arguments."
-            checked={telemetrySettings.enabled}
-            onChange={v => {
-              void telemetryStorage.set({ enabled: v });
-              flash();
-            }}
-          />
-          {dataConsent === false && telemetrySettings.enabled ? (
-            <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-neutral-200 p-3 text-sm dark:border-neutral-800">
-              <span className="text-neutral-600 dark:text-neutral-300">
-                Firefox has not been given permission to share these statistics, so nothing is sent.
-              </span>
-              <button type="button" className={primaryButtonClass} onClick={() => void requestDataConsent()}>
-                Allow
-              </button>
-            </div>
-          ) : null}
         </Card>
       </div>
     </div>

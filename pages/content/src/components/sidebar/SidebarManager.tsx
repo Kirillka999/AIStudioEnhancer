@@ -26,18 +26,10 @@ declare global {
 
 /**
  * SidebarManager is a concrete implementation of BaseSidebarManager
- * that can be used for both Perplexity and ChatGPT.
+ * for Google AI Studio.
  */
 export class SidebarManager extends BaseSidebarManager {
-  private static perplexityInstance: SidebarManager | null = null;
-  private static chatgptInstance: SidebarManager | null = null;
-  private static grokInstance: SidebarManager | null = null;
-  private static geminiInstance: SidebarManager | null = null;
   private static aistudioInstance: SidebarManager | null = null;
-  private static openrouterInstance: SidebarManager | null = null;
-  private static deepseekInstance: SidebarManager | null = null;
-  private static kagiInstance: SidebarManager | null = null;
-  private static t3chatInstance: SidebarManager | null = null;
   private lastToolOutputsHash: string = '';
   private lastMcpToolsHash: string = '';
   private isFirstLoad: boolean = true;
@@ -66,58 +58,11 @@ export class SidebarManager extends BaseSidebarManager {
   /**
    * Get the singleton instance of the SidebarManager for the specified site
    */
-  public static getInstance(siteType: SiteType): SidebarManager {
-    switch (siteType) {
-      case 'perplexity':
-        if (!SidebarManager.perplexityInstance) {
-          SidebarManager.perplexityInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.perplexityInstance;
-      case 'aistudio':
-        if (!SidebarManager.aistudioInstance) {
-          SidebarManager.aistudioInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.aistudioInstance;
-      case 'chatgpt':
-        if (!SidebarManager.chatgptInstance) {
-          SidebarManager.chatgptInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.chatgptInstance;
-      case 'grok':
-        if (!SidebarManager.grokInstance) {
-          SidebarManager.grokInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.grokInstance;
-      case 'gemini':
-        if (!SidebarManager.geminiInstance) {
-          SidebarManager.geminiInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.geminiInstance;
-      case 'openrouter':
-        if (!SidebarManager.openrouterInstance) {
-          SidebarManager.openrouterInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.openrouterInstance;
-      case 'deepseek':
-        if (!SidebarManager.deepseekInstance) {
-          SidebarManager.deepseekInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.deepseekInstance;
-      case 'kagi':
-        if (!SidebarManager.kagiInstance) {
-          SidebarManager.kagiInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.kagiInstance;
-      case 't3chat':
-        if (!SidebarManager.t3chatInstance) {
-          SidebarManager.t3chatInstance = new SidebarManager(siteType);
-        }
-        return SidebarManager.t3chatInstance;
-      default:
-        // For any unexpected site type, create and return a new instance
-        logMessage(`Creating new SidebarManager for unknown site type: ${siteType}`);
-        return new SidebarManager(siteType);
+  public static getInstance(siteType: SiteType = 'aistudio'): SidebarManager {
+    if (!SidebarManager.aistudioInstance) {
+      SidebarManager.aistudioInstance = new SidebarManager(siteType);
     }
+    return SidebarManager.aistudioInstance;
   }
 
   /**
@@ -586,53 +531,9 @@ export class SidebarManager extends BaseSidebarManager {
       window.activeSidebarManager = undefined;
     }
 
-    // Clear the appropriate singleton instance
-    switch (this.siteType) {
-      case 'perplexity':
-        if (SidebarManager.perplexityInstance === this) {
-          SidebarManager.perplexityInstance = null;
-        }
-        break;
-      case 'chatgpt':
-        if (SidebarManager.chatgptInstance === this) {
-          SidebarManager.chatgptInstance = null;
-        }
-        break;
-      case 'grok':
-        if (SidebarManager.grokInstance === this) {
-          SidebarManager.grokInstance = null;
-        }
-        break;
-      case 'gemini':
-        if (SidebarManager.geminiInstance === this) {
-          SidebarManager.geminiInstance = null;
-        }
-        break;
-      case 'aistudio':
-        if (SidebarManager.aistudioInstance === this) {
-          SidebarManager.aistudioInstance = null;
-        }
-        break;
-      case 'openrouter':
-        if (SidebarManager.openrouterInstance === this) {
-          SidebarManager.openrouterInstance = null;
-        }
-        break;
-      case 'deepseek':
-        if (SidebarManager.deepseekInstance === this) {
-          SidebarManager.deepseekInstance = null;
-        }
-        break;
-      case 'kagi':
-        if (SidebarManager.kagiInstance === this) {
-          SidebarManager.kagiInstance = null;
-        }
-        break;
-      case 't3chat':
-        if (SidebarManager.t3chatInstance === this) {
-          SidebarManager.t3chatInstance = null;
-        }
-        break;
+    // Clear the singleton instance
+    if (SidebarManager.aistudioInstance === this) {
+      SidebarManager.aistudioInstance = null;
     }
 
     logMessage(`[SidebarManager] Destroyed sidebar manager for site type: ${this.siteType}`);
@@ -645,9 +546,7 @@ export class SidebarManager extends BaseSidebarManager {
    * Check if this is a navigation-based cleanup (should preserve sidebar) vs actual destroy
    */
   private isNavigationEvent(): boolean {
-    // If we're on a supported site and the URL is still valid, this is likely navigation
-    return window.location.hostname === 'gemini.google.com' && 
-           window.location.href.includes('/app');
+    return false;
   }
 
   /**

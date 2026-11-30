@@ -98,7 +98,7 @@ const MAX_INSERT_LENGTH = 39000;
 const MAX_RESULT_DISPLAY_CHARS = 20000; // ponytail: hard display cap; raw text stays intact for insert/copy
 
 const formatDuration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`);
-const WEBSITE_NAME_FOR_MAX_INSERT_LENGTH_CHECK = ['perplexity'];
+const WEBSITE_NAME_FOR_MAX_INSERT_LENGTH_CHECK: string[] = [];
 const websiteName = window.location.hostname
   .toLowerCase()
   .replace(/^www\./i, '')

@@ -23,6 +23,7 @@
     "base-dev": "pnpm clean:bundle && turbo ready && turbo watch dev --concurrency 20",
     "dev": "pnpm set-global-env CLI_CEB_DEV=true && pnpm base-dev",
     "dev:firefox": "pnpm set-global-env CLI_CEB_DEV=true CLI_CEB_FIREFOX=true && pnpm base-dev",
+    "dev:debug": "node scripts/dev-debug-server.mjs",
     "build:eslint": "tsc -b",
     "zip": "pnpm build && pnpm -F zipper zip",
     "zip:firefox": "pnpm build:firefox && pnpm -F zipper zip",

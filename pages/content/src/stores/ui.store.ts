@@ -6,7 +6,6 @@ import type { UserPreferences, SidebarState, Notification, GlobalSettings } from
 import type { RemoteNotification, NotificationAction } from './config.store';
 import { useAppStore, type AppState } from './app.store'; // Assuming AppState includes theme
 import { createLogger } from '@extension/shared/lib/logger';
-import { telemetry } from '../utils/telemetry';
 
 
 const logger = createLogger('useUIStore');
@@ -106,10 +105,6 @@ export const useUIStore = create<UIState>()(
         setSidebarVisibility: (visible: boolean, reason?: string) => {
           set(state => ({ sidebar: { ...state.sidebar, isVisible: visible } }));
           logger.debug(`Sidebar visibility set to ${visible}. Reason: ${reason || 'programmatic'}`);
-          // Usage statistics: the user opened the sidebar from the MCP popover.
-          if (visible && reason?.startsWith('mcp-popover-toggle')) {
-            telemetry('sidebar');
-          }
           eventBus.emit('ui:sidebar-toggle', { visible, reason: reason || 'programmatic' });
         },
 

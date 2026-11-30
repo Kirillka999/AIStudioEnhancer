@@ -1,0 +1,344 @@
+/**
+ * Dev-only DOM & state inspector for Google AI Studio content script.
+ * Only loaded in development builds (import.meta.env.DEV).
+ */
+import { useAdapterStore } from '../stores/adapter.store';
+import { useConnectionStore } from '../stores/connection.store';
+import { useToolStore } from '../stores/tool.store';
+import { useUIStore } from '../stores/ui.store';
+
+interface LogEntry {
+  ts: string;
+  level: 'error' | 'warn' | 'pageerror';
+  message: string;
+}
+
+const MAX_LOGS = 100;
+const logs: LogEntry[] = [];
+
+function pushLog(level: LogEntry['level'], args: unknown[]): void {
+  const message = args
+    .map(a => {
+      if (a instanceof Error) return `${a.name}: ${a.message}`;
+      if (typeof a === 'string') return a;
+      try {
+        return JSON.stringify(a);
+      } catch {
+        return String(a);
+      }
+    })
+    .join(' ')
+    .slice(0, 1000);
+  logs.push({ ts: new Date().toISOString(), level, message });
+  if (logs.length > MAX_LOGS) logs.shift();
+}
+
+function isVisible(el: Element): boolean {
+  if (!(el instanceof HTMLElement)) return true;
+  const style = getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function describeElement(
+  el: Element,
+  opts: { includeRect?: boolean; includeHtml?: boolean; includeStyles?: string[] } = {},
+) {
+  const attrs: Record<string, string> = {};
+  for (const attr of Array.from(el.attributes)) {
+    if (attr.name === 'class' || attr.name === 'id') continue;
+    attrs[attr.name] = attr.value.slice(0, 200);
+  }
+
+  const info: Record<string, unknown> = {
+    tag: el.tagName.toLowerCase(),
+    id: el.id || undefined,
+    classes: el.className && typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean) : [],
+    attrs,
+    text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300),
+    visible: isVisible(el),
+    hasShadowRoot: Boolean(el.shadowRoot),
+    childCount: el.children.length,
+  };
+
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    info.value = el.value.slice(0, 300);
+    info.disabled = el.disabled;
+  } else if (el instanceof HTMLButtonElement) {
+    info.disabled = el.disabled;
+  }
+
+  if (opts.includeRect) {
+    const r = el.getBoundingClientRect();
+    info.rect = {
+      x: Math.round(r.x),
+      y: Math.round(r.y),
+      w: Math.round(r.width),
+      h: Math.round(r.height),
+    };
+  }
+
+  if (opts.includeStyles && opts.includeStyles.length > 0) {
+    const cs = getComputedStyle(el);
+    const styles: Record<string, string> = {};
+    for (const prop of opts.includeStyles) {
+      styles[prop] = cs.getPropertyValue(prop);
+    }
+    info.styles = styles;
+  }
+
+  if (opts.includeHtml) {
+    info.outerHTML = el.outerHTML.slice(0, 4000);
+  }
+
+  return info;
+}
+
+const KEY_ATTRS = ['role', 'aria-label', 'placeholder', 'data-turn-role', 'data-test-id', 'data-testid', 'type', 'name', 'mattooltip'];
+
+function formatNodeLine(el: Element): string {
+  const tag = el.tagName.toLowerCase();
+  const id = el.id ? `#${el.id}` : '';
+  const cls =
+    el.className && typeof el.className === 'string'
+      ? el.className
+          .trim()
+          .split(/\s+/)
+          .filter(c => c && !c.startsWith('ng-tns-') && !c.startsWith('ng-star-'))
+          .slice(0, 4)
+          .map(c => `.${c}`)
+          .join('')
+      : '';
+  const attrs: string[] = [];
+  for (const name of KEY_ATTRS) {
+    const v = el.getAttribute(name);
+    if (v) attrs.push(`${name}="${v.slice(0, 60)}"`);
+  }
+  if (el.shadowRoot) attrs.push('[shadowRoot]');
+  const attrStr = attrs.length ? ` [${attrs.join(' ')}]` : '';
+
+  // Direct text nodes only so parent elements don't repeat children's text
+  const directText = Array.from(el.childNodes)
+    .filter(n => n.nodeType === Node.TEXT_NODE)
+    .map(n => (n.textContent || '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, 80);
+  const textStr = directText ? ` "${directText}"` : '';
+
+  return `<${tag}${id}${cls}${attrStr}>${textStr}`;
+}
+
+function buildTree(root: Element | ShadowRoot, maxDepth: number, maxChildren: number): string {
+  const lines: string[] = [];
+  const walk = (node: Element | ShadowRoot, depth: number) => {
+    if (node instanceof Element) {
+      lines.push(`${'  '.repeat(depth)}${formatNodeLine(node)}`);
+      if (depth >= maxDepth) {
+        if (node.children.length > 0) {
+          lines.push(`${'  '.repeat(depth + 1)}… (${node.children.length} children)`);
+        }
+        return;
+      }
+    }
+    const children = Array.from(node.children);
+    const shown = children.slice(0, maxChildren);
+    for (const child of shown) {
+      walk(child, node instanceof ShadowRoot ? depth : depth + 1);
+    }
+    if (children.length > maxChildren) {
+      lines.push(`${'  '.repeat(depth + 1)}… (+${children.length - maxChildren} more siblings)`);
+    }
+  };
+  walk(root, 0);
+  return lines.join('\n');
+}
+
+function handleCommand(action: string, params: Record<string, unknown> = {}): unknown {
+  switch (action) {
+    case 'query': {
+      const selector = String(params.selector || '*');
+      const limit = Number(params.limit || 25);
+      const root: ParentNode = params.shadowHost
+        ? (document.querySelector(String(params.shadowHost))?.shadowRoot ?? document)
+        : document;
+      const matches = Array.from(root.querySelectorAll(selector));
+      return {
+        selector,
+        total: matches.length,
+        shown: Math.min(matches.length, limit),
+        elements: matches.slice(0, limit).map(el =>
+          describeElement(el, {
+            includeRect: params.includeRect !== false,
+            includeHtml: Boolean(params.includeHtml),
+            includeStyles: Array.isArray(params.includeStyles) ? (params.includeStyles as string[]) : undefined,
+          }),
+        ),
+      };
+    }
+
+    case 'tree': {
+      const selector = String(params.selector || 'body');
+      const maxDepth = Number(params.maxDepth ?? 5);
+      const maxChildren = Number(params.maxChildren ?? 40);
+      const el = document.querySelector(selector);
+      if (!el) throw new Error(`No element matched selector: ${selector}`);
+      return buildTree(el, maxDepth, maxChildren);
+    }
+
+    case 'html': {
+      const selector = String(params.selector || 'body');
+      const outer = params.outer !== false;
+      const maxChars = Number(params.maxChars ?? 20000);
+      const el = document.querySelector(selector);
+      if (!el) throw new Error(`No element matched selector: ${selector}`);
+      const raw = outer ? el.outerHTML : el.innerHTML;
+      return {
+        selector,
+        totalLength: raw.length,
+        truncated: raw.length > maxChars,
+        html: raw.slice(0, maxChars),
+      };
+    }
+
+    case 'shadow': {
+      const hostSelector = String(params.hostSelector || '#mcp-sidebar-host');
+      const host = document.querySelector(hostSelector);
+      if (!host) throw new Error(`No shadow host matched: ${hostSelector}`);
+      if (!host.shadowRoot) throw new Error(`Element ${hostSelector} has no open shadowRoot`);
+      if (params.selector) {
+        const selector = String(params.selector);
+        const matches = Array.from(host.shadowRoot.querySelectorAll(selector));
+        return {
+          hostSelector,
+          selector,
+          total: matches.length,
+          elements: matches.slice(0, 30).map(el => describeElement(el, { includeRect: true })),
+        };
+      }
+      return buildTree(host.shadowRoot, Number(params.maxDepth ?? 5), Number(params.maxChildren ?? 40));
+    }
+
+    case 'state': {
+      const conn = useConnectionStore.getState();
+      const tools = useToolStore.getState();
+      const ui = useUIStore.getState();
+      const adapter = useAdapterStore.getState();
+      const activeAdapter = adapter.getActiveAdapter();
+
+      return {
+        url: window.location.href,
+        title: document.title,
+        readyState: document.readyState,
+        connection: {
+          status: conn.status,
+          serverConfig: conn.serverConfig,
+          error: conn.error,
+        },
+        tools: {
+          total: tools.availableTools.length,
+          enabled: tools.availableTools.filter(t => tools.isToolEnabled(t.name)).length,
+          names: tools.availableTools.map(t => t.name),
+        },
+        ui: {
+          mcpEnabled: ui.mcpEnabled,
+          sidebar: ui.sidebar,
+          preferences: ui.preferences,
+        },
+        adapter: {
+          activeName: adapter.activeAdapterName,
+          pluginName: activeAdapter?.plugin?.name ?? null,
+          status: activeAdapter?.status ?? null,
+        },
+        injectedHosts: {
+          sidebarHost: Boolean(document.querySelector('#mcp-sidebar-host, [id*="mcp-sidebar"]')),
+          chipsHost: Boolean(document.getElementById('mcp-input-chips-host')),
+          mcpPopoverButton: Boolean(document.querySelector('.mcp-popover-container, #mcp-popover-container')),
+          functionBlocks: document.querySelectorAll('.function-block').length,
+        },
+      };
+    }
+
+    case 'logs': {
+      return { count: logs.length, entries: logs };
+    }
+
+    default:
+      throw new Error(`Unknown debug action: ${action}`);
+  }
+}
+
+const DEBUG_WS_URL = 'ws://127.0.0.1:7082?role=content';
+const RECONNECT_DELAY_MS = 3000;
+
+export function initDevDebugInspector(): void {
+  const origError = console.error.bind(console);
+  const origWarn = console.warn.bind(console);
+  console.error = (...args: unknown[]) => {
+    pushLog('error', args);
+    origError(...args);
+  };
+  console.warn = (...args: unknown[]) => {
+    pushLog('warn', args);
+    origWarn(...args);
+  };
+  window.addEventListener('error', ev => pushLog('pageerror', [ev.error || ev.message]));
+  window.addEventListener('unhandledrejection', ev => pushLog('pageerror', ['UnhandledRejection:', ev.reason]));
+
+  let ws: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleReconnect = () => {
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, RECONNECT_DELAY_MS);
+  };
+
+  const connect = () => {
+    try {
+      ws = new WebSocket(DEBUG_WS_URL);
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+
+    ws.addEventListener('message', ev => {
+      let req: { id: string; action: string; params?: Record<string, unknown> };
+      try {
+        req = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
+      try {
+        const result = handleCommand(String(req.action), req.params);
+        ws?.send(JSON.stringify({ id: req.id, ok: true, result }));
+      } catch (err) {
+        ws?.send(
+          JSON.stringify({
+            id: req.id,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      ws = null;
+      scheduleReconnect();
+    });
+
+    ws.addEventListener('error', () => {
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
+    });
+  };
+
+  connect();
+}

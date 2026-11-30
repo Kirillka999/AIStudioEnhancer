@@ -6,12 +6,7 @@ const useDarkTheme = isDarkTheme();
 // Per-host CSS-variable overrides so the block reads as "native" on each site.
 // Only override what visibly clashes (font-family, radius, dark bg).
 const HOST_OVERRIDES: Record<string, string> = {
-  'gemini.google.com': `.function-block{--border-radius-lg:16px;--font-system:'Google Sans',Roboto,sans-serif;}`,
   'aistudio.google.com': `.function-block{--border-radius-lg:12px;--font-system:'Google Sans',Roboto,sans-serif;}`,
-  'chatgpt.com': `.function-block{--border-radius-lg:12px;} .function-block.theme-dark{--dark-bg:#303030;--dark-surface:#424242;}`,
-  'www.perplexity.ai': `.function-block{--border-radius-lg:8px;--font-system:'FK Grotesk Neue',ui-sans-serif,sans-serif;}`,
-  'chat.deepseek.com': `.function-block{--border-radius-lg:12px;}`,
-  'grok.com': `.function-block{--border-radius-lg:12px;}`,
 };
 
 const baseStyles = `

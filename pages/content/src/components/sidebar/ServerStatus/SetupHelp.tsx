@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { telemetry } from '../../../utils/telemetry';
 
 const TRANSPORT_FLAG: Record<string, string> = { sse: 'sse', 'streamable-http': 'streamableHttp', websocket: 'ws' };
 
@@ -62,7 +61,6 @@ const Step = ({ n, title, code, onCopy }: { n: number; title: string; code?: str
 /** Shown while no MCP proxy is reachable: the three steps to start one, with copy buttons. */
 const SetupHelp = ({ connectionType, serverUri }: { connectionType: string; serverUri: string }) => {
   const [open, setOpen] = useState(true);
-  const copied = () => telemetry('setup_copy');
   return (
     <div className="mx-3 mb-2 rounded-md border border-slate-200 p-2.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-300">
       <button
@@ -75,14 +73,13 @@ const SetupHelp = ({ connectionType, serverUri }: { connectionType: string; serv
       {open && (
         <ol className="mt-2 space-y-2">
           <li className="text-slate-500 dark:text-slate-400">
-            MCP SuperAssistant needs a small local proxy that runs your MCP servers. You need Node.js installed.
+            AI Studio MCP needs a small local proxy that runs your MCP servers. You need Node.js installed.
           </li>
-          <Step n={1} title="Save your MCP servers as config.json (example):" code={CONFIG} onCopy={copied} />
+          <Step n={1} title="Save your MCP servers as config.json (example):" code={CONFIG} />
           <Step
             n={2}
             title="In a terminal, in that folder, run:"
             code={proxyCommand(connectionType, serverUri)}
-            onCopy={copied}
           />
           <Step n={3} title="Leave it running, then click Reconnect above." />
           <li>

@@ -43,18 +43,6 @@ export class SidebarPlugin implements AdapterPlugin {
       return;
     }
 
-    const hostname = window.location.hostname;
-    const pathname = window.location.pathname;
-    
-    // Handle all GitHub domains
-    if (hostname === 'github.com' || hostname.endsWith('.github.com')) {
-      // Only support GitHub Copilot pages
-      if (!pathname.startsWith('/copilot')) {
-        logger.debug(`Skipping activation on GitHub page: ${pathname}`);
-        return;
-      }
-    }
-
     logger.debug('Activating sidebar plugin...');
 
     try {
@@ -255,21 +243,8 @@ export class SidebarPlugin implements AdapterPlugin {
     }
   }
 
-  private determineSiteType(hostname: string): SiteType {
-    // Map hostnames to site types (same logic as legacy adapters)
-    if (hostname.includes('perplexity.ai')) return 'perplexity';
-    if (hostname.includes('chatgpt.com') || hostname.includes('chat.openai.com')) return 'chatgpt';
-    if (hostname.includes('x.ai') || hostname.includes('grok')) return 'grok';
-    if (hostname.includes('gemini.google.com')) return 'gemini';
-    if (hostname.includes('z.ai')) return 'zai';
-    if (hostname.includes('aistudio.google.com')) return 'aistudio';
-    if (hostname.includes('openrouter.ai')) return 'openrouter';
-    if (hostname.includes('chat.deepseek.com')) return 'deepseek';
-    if (hostname.includes('kagi.com')) return 'kagi';
-    if (hostname.includes('t3.chat')) return 't3chat';
-
-    // Default to perplexity for unknown sites
-    return 'perplexity';
+  private determineSiteType(_hostname: string): SiteType {
+    return 'aistudio';
   }
 
   private setupEventListeners(): void {

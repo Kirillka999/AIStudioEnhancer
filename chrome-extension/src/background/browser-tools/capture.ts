@@ -7,7 +7,6 @@
 import { AI_PLATFORMS, browserBridgeStorage, platformForUrl } from '@extension/storage';
 import { createLogger } from '@extension/shared/lib/logger';
 import { extractReadableContent } from './extractor';
-import { telemetry } from '../../../utils/telemetry';
 
 const logger = createLogger('CaptureFlow');
 
@@ -88,7 +87,6 @@ async function handleCapture(): Promise<void> {
     .replace(/{content}/g, () => data.content);
 
   await routeToTarget(text, settings.autoSubmitCapture, settings.defaultAiPlatform, settings.openBehavior);
-  void telemetry.record('capture', settings.defaultAiPlatform);
 }
 
 async function routeToTarget(
@@ -97,7 +95,7 @@ async function routeToTarget(
   platformId: keyof typeof AI_PLATFORMS,
   openBehavior: 'focus-existing' | 'always-new-tab',
 ): Promise<void> {
-  const platform = AI_PLATFORMS[platformId];
+  const platform = AI_PLATFORMS[platformId] ?? AI_PLATFORMS.aistudio;
   const matchesPlatform = (url?: string): boolean => {
     if (!url) return false;
     try {

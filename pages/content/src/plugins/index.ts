@@ -5,18 +5,7 @@ const logger = createLogger('Index');
 export * from './plugin-types';
 export { pluginRegistry, initializePluginRegistry, cleanupPluginRegistry } from './plugin-registry';
 export { BaseAdapterPlugin } from './adapters/base.adapter';
-export { DefaultAdapter } from './adapters/default.adapter';
-export { ExampleForumAdapter } from './adapters/example-forum.adapter';
-export { GeminiAdapter } from './adapters/gemini.adapter';
-export { GrokAdapter } from './adapters/grok.adapter';
-export { PerplexityAdapter } from './adapters/perplexity.adapter';
-export { OpenRouterAdapter } from './adapters/openrouter.adapter';
-export { DeepSeekAdapter } from './adapters/deepseek.adapter';
-export { T3ChatAdapter } from './adapters/t3chat.adapter';
 export { AIStudioAdapter } from './adapters/aistudio.adapter';
-export { MistralAdapter } from './adapters/mistral.adapter';
-export { GitHubCopilotAdapter } from './adapters/ghcopilot.adapter';
-export { ClaudeAdapter } from './adapters/claude.adapter';
 export { SidebarPlugin } from './sidebar.plugin';
 export { createPluginContext } from './plugin-context';
 
