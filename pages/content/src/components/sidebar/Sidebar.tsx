@@ -652,7 +652,7 @@ const Sidebar: React.FC<SidebarProps> = ({ initialPreferences }) => {
               rel="noopener noreferrer"
               aria-label="Visit MCP Super Assistant Website"
               className="flex items-center gap-2 no-underline">
-              <img src={chrome.runtime.getURL('icon-34.png')} alt="MCP Logo" className="w-5 h-5 rounded" />
+              <img src={chrome.runtime.getURL('icon-128.png')} alt="MCP Logo" className="w-5 h-5 dark:invert" />
               <span className="text-sm font-semibold tracking-tight text-slate-800 dark:text-slate-100">
                 MCP SuperAssistant
               </span>
@@ -693,7 +693,7 @@ const Sidebar: React.FC<SidebarProps> = ({ initialPreferences }) => {
               className="h-7 w-7 rounded-md text-slate-500 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800">
               <Icon name="chevron-left" className="h-4 w-4" />
             </Button>
-            <img src={chrome.runtime.getURL('icon-34.png')} alt="MCP Logo" className="w-5 h-5 rounded" />
+            <img src={chrome.runtime.getURL('icon-128.png')} alt="MCP Logo" className="w-5 h-5 dark:invert" />
             <span
               className={cn(
                 'w-2 h-2 rounded-full',

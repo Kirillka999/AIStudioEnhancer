@@ -38,6 +38,7 @@ const manifest = {
   },
   icons: {
     128: 'icon-128.png',
+    48: 'icon-48.png',
     34: 'icon-34.png',
     16: 'icon-16.png',
   },
@@ -50,7 +51,18 @@ const manifest = {
   ],
   web_accessible_resources: [
     {
-      resources: ['*.js', 'content/*.js', '*.css', 'content/*.css', '*.svg', 'icon-128.png', 'icon-34.png', 'icon-16.png'],
+      resources: [
+        '*.js',
+        'content/*.js',
+        '*.css',
+        'content/*.css',
+        '*.svg',
+        'mcp_logo.png',
+        'icon-128.png',
+        'icon-48.png',
+        'icon-34.png',
+        'icon-16.png',
+      ],
       matches: ['*://*.aistudio.google.com/*'],
     },
   ],

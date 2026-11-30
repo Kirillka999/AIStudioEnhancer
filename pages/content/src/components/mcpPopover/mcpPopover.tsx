@@ -1178,22 +1178,39 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     ? `${adapterButtonConfig.className}${state.mcpEnabled && adapterButtonConfig.activeClassName ? ` ${adapterButtonConfig.activeClassName}` : ''}`
     : `mcp-main-button${state.mcpEnabled ? '' : ' inactive'}`;
 
+  const mcpIconUrl = chrome.runtime.getURL('icon-128.png');
+  const mcpLogoMaskStyle: React.CSSProperties = {
+    display: 'inline-block',
+    width: '18px',
+    height: '18px',
+    flexShrink: 0,
+    backgroundColor: 'currentColor',
+    WebkitMaskImage: `url("${mcpIconUrl}")`,
+    maskImage: `url("${mcpIconUrl}")`,
+    WebkitMaskRepeat: 'no-repeat',
+    maskRepeat: 'no-repeat',
+    WebkitMaskPosition: 'center',
+    maskPosition: 'center',
+    WebkitMaskSize: 'contain',
+    maskSize: 'contain',
+  };
+
   const buttonContent = adapterButtonConfig?.contentClassName ? (
     <span className={adapterButtonConfig.contentClassName}>
-        <img 
-          src={chrome.runtime.getURL('icon-34.png')} 
-          alt="MCP Logo" 
-          className={adapterButtonConfig.iconClassName || ''}
-        style={{ width: '20px', height: '20px', borderRadius: '50%' }}
-        />
+      <span
+        role="img"
+        aria-label="MCP Logo"
+        className={adapterButtonConfig.iconClassName || ''}
+        style={mcpLogoMaskStyle}
+      />
       <span className={adapterButtonConfig.textClassName || ''}>MCP</span>
     </span>
   ) : (
     <>
-      <img 
-        src={chrome.runtime.getURL('icon-34.png')} 
-        alt="MCP Logo" 
-        style={{ width: '20px', height: '20px', marginRight: '1px', verticalAlign: 'middle', borderRadius: '50%' }}
+      <span
+        role="img"
+        aria-label="MCP Logo"
+        style={{ ...mcpLogoMaskStyle, marginRight: '2px', verticalAlign: 'middle' }}
       />
       MCP
     </>
