@@ -50,7 +50,7 @@ Guide for AI coding agents working on **AIStudioEnhancer** — a Manifest V3 bro
 
 ## Environment & Build Commands
 
-- **Requirements:** Node.js `>=22.12.0`, `pnpm@9.15.1` (`corepack enable`).
+- **Requirements:** Node.js `>=22.13.0`, `pnpm@9.15.1` (`corepack enable`).
 - If `pnpm` is not directly in `PATH`, use `corepack pnpm` (or add a temporary wrapper for `turbo`, which invokes `pnpm` by name).
 
 ### Common Commands

@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Type-check, Build & Release
+    name: Type-check, Build, Sign & Release
     runs-on: ubuntu-latest
 
     steps:
@@ -38,16 +38,34 @@ jobs:
           pnpm type-check
 
       - name: Build Chrome zip
-        run: pnpm zip
-
-      - name: Build Firefox xpi
-        run: pnpm zip:firefox
-
-      - name: Prepare release assets
         run: |
+          pnpm zip
           mkdir -p release-assets
           cp dist-zip/*.zip release-assets/AIStudioEnhancer-chrome.zip
-          cp dist-zip/*.xpi release-assets/AIStudioEnhancer-firefox.xpi
+
+      - name: Build Firefox extension
+        run: pnpm build:firefox
+
+      - name: Sign Firefox xpi via AMO (unlisted)
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ]; then
+            mkdir -p signed-firefox
+            npx --yes web-ext@latest sign \
+              --source-dir dist \
+              --artifacts-dir signed-firefox \
+              --channel unlisted \
+              --api-key "$AMO_JWT_ISSUER" \
+              --api-secret "$AMO_JWT_SECRET" \
+              --ignore-files '*.map'
+            cp signed-firefox/*.xpi release-assets/AIStudioEnhancer-firefox.xpi
+          else
+            echo "::warning::AMO_JWT_ISSUER / AMO_JWT_SECRET secrets are not configured; packaging unsigned Firefox .xpi"
+            pnpm -F zipper zip
+            cp dist-zip/*.xpi release-assets/AIStudioEnhancer-firefox.xpi
+          fi
           ls -lh release-assets
 
       - name: Upload build artifacts

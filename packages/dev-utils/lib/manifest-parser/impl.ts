@@ -4,6 +4,10 @@ export const ManifestParserImpl: ManifestParserInterface = {
   convertManifestToString: (manifest, isFirefox) => {
     if (isFirefox) {
       manifest = convertToFirefoxCompatibleManifest(manifest);
+    } else {
+      const chromeManifest = { ...manifest } as { [key: string]: unknown };
+      delete chromeManifest.browser_specific_settings;
+      manifest = chromeManifest as Manifest;
     }
 
     return JSON.stringify(manifest, null, 2);
@@ -14,6 +18,19 @@ const convertToFirefoxCompatibleManifest = (manifest: Manifest) => {
   const manifestCopy = {
     ...manifest,
   } as { [key: string]: unknown };
+
+  const existingBss = (manifestCopy.browser_specific_settings ?? {}) as {
+    gecko?: Record<string, unknown>;
+  };
+  manifestCopy.browser_specific_settings = {
+    ...existingBss,
+    gecko: {
+      ...(existingBss.gecko ?? {}),
+      data_collection_permissions: {
+        required: ['none'],
+      },
+    },
+  };
 
   if (manifest.background?.service_worker) {
     manifestCopy.background = {

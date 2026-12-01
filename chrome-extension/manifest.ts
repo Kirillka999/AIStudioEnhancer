@@ -23,7 +23,8 @@ const manifest = {
   name: 'AIStudioEnhancer',
   browser_specific_settings: {
     gecko: {
-      id: 'aistudio-enhancer@local',
+      id: 'aistudio-enhancer@kirillka999.github.io',
+      strict_min_version: '140.0',
     },
   },
   version: packageJson.version,
