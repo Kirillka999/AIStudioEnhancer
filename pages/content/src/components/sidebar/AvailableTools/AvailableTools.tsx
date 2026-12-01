@@ -32,7 +32,7 @@ interface ToolItemProps {
   onToggleEnabled: () => void;
 }
 
-const EXPANDED_GROUPS_KEY = 'mcpSuperAssistant.expandedToolGroups';
+const EXPANDED_GROUPS_KEY = 'aiStudioEnhancer.expandedToolGroups';
 
 const loadExpandedGroups = (): Set<string> => {
   try {

@@ -8,10 +8,10 @@
  * unmounted in the DOM.
  */
 (function initAiStudioResponseTap() {
-  if (window.__aistudioMcpResponseTapInstalled) return;
-  window.__aistudioMcpResponseTapInstalled = true;
+  if (window.__aistudioEnhancerResponseTapInstalled) return;
+  window.__aistudioEnhancerResponseTapInstalled = true;
 
-  var SOURCE = 'aistudio-mcp-response-tap';
+  var SOURCE = 'aistudio-enhancer-response-tap';
   var MATCH_RE = /GenerateContent/i;
   var xhrUrls = new WeakMap();
 

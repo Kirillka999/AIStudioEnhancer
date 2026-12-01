@@ -20,14 +20,14 @@ const packageJson = JSON.parse(readFileSync('./package.json', 'utf8'));
 const manifest = {
   manifest_version: 3,
   default_locale: 'en',
-  name: 'AI Studio MCP',
+  name: 'AIStudioEnhancer',
   browser_specific_settings: {
     gecko: {
-      id: 'aistudio-mcp@local',
+      id: 'aistudio-enhancer@local',
     },
   },
   version: packageJson.version,
-  description: 'MCP tools for Google AI Studio',
+  description: 'MCP tools and enhancements for Google AI Studio',
   host_permissions: ['*://*.aistudio.google.com/*'],
 
   permissions: ['storage', 'clipboardWrite', 'tabs'],

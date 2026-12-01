@@ -647,14 +647,14 @@ const Sidebar: React.FC<SidebarProps> = ({ initialPreferences }) => {
         {!isMinimized ? (
           <>
             <a
-              href="https://mcpsuperassistant.ai/"
+              href="https://github.com/Kirillka999/AIStudioEnhancer"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Visit MCP Super Assistant Website"
+              aria-label="Visit AIStudioEnhancer on GitHub"
               className="flex items-center gap-2 no-underline">
               <img src={chrome.runtime.getURL('icon-128.png')} alt="MCP Logo" className="w-5 h-5 dark:invert" />
               <span className="text-sm font-semibold tracking-tight text-slate-800 dark:text-slate-100">
-                MCP SuperAssistant
+                AIStudioEnhancer
               </span>
             </a>
             <div className="flex items-center gap-1">

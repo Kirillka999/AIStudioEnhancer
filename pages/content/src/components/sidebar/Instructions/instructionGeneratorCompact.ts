@@ -93,7 +93,7 @@ RULES
    arguments and retry.
 5. Talk to the user about what you're doing, not about internal tool mechanics.`;
 
-  return `You have access to real MCP tools connected by the user's browser extension (AI Studio MCP).
+  return `You have access to real MCP tools connected by the user's browser extension (AIStudioEnhancer).
 These tools are explicitly enabled by the user. To invoke a tool, write a fenced \`\`\`jsonl block
 in your reply. Once your reply finishes, the extension automatically executes all tool calls in
 parallel and sends back a single message containing every <function_result call_id="N"> block.

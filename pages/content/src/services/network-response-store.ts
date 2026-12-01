@@ -20,7 +20,7 @@ import {
 
 const logger = createLogger('NetworkResponseStore');
 
-const SOURCE = 'aistudio-mcp-response-tap';
+const SOURCE = 'aistudio-enhancer-response-tap';
 
 export interface NetworkExtractedToolCall {
   functionName: string;

@@ -73,13 +73,13 @@ const Options = () => {
           <div className="flex items-center gap-3">
             <img src="/icon-128.png" alt="MCP Logo" className="h-8 w-8 dark:invert" />
             <div>
-              <h1 className="text-lg font-semibold">AI Studio MCP</h1>
+              <h1 className="text-lg font-semibold">AIStudioEnhancer</h1>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">Settings · v{version}</p>
             </div>
           </div>
         </header>
 
-        <Card title="MCP server" description="Where AI Studio MCP finds your tools, usually the local proxy.">
+        <Card title="MCP server" description="Where AIStudioEnhancer finds your tools, usually the local proxy.">
           <Field label="Server URL">
             <div className="flex items-center gap-3">
               <input

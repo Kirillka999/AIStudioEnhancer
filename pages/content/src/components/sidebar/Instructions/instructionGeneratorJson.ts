@@ -14,7 +14,7 @@ export const generateInstructionsJson = (
     return '# No tools available\n\nConnect to the MCP server to see available tools.';
   }
 
-  let instructions = `You have access to real MCP tools connected by the user's browser extension (AI Studio MCP).
+  let instructions = `You have access to real MCP tools connected by the user's browser extension (AIStudioEnhancer).
 These tools are explicitly enabled by the user. To invoke a tool, write a fenced \`\`\`jsonl block
 in your reply. Once your reply finishes, the extension automatically executes all tool calls in
 parallel and sends back a single message containing every <function_result call_id="N"> block.

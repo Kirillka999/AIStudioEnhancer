@@ -73,7 +73,7 @@ const SetupHelp = ({ connectionType, serverUri }: { connectionType: string; serv
       {open && (
         <ol className="mt-2 space-y-2">
           <li className="text-slate-500 dark:text-slate-400">
-            AI Studio MCP needs a small local proxy that runs your MCP servers. You need Node.js installed.
+            AIStudioEnhancer needs a small local proxy that runs your MCP servers. You need Node.js installed.
           </li>
           <Step n={1} title="Save your MCP servers as config.json (example):" code={CONFIG} />
           <Step
@@ -84,11 +84,11 @@ const SetupHelp = ({ connectionType, serverUri }: { connectionType: string; serv
           <Step n={3} title="Leave it running, then click Reconnect above." />
           <li>
             <a
-              href="https://github.com/srbhptl39/MCP-SuperAssistant#readme"
+              href="https://github.com/Kirillka999/AIStudioEnhancer"
               target="_blank"
               rel="noreferrer"
               className="text-indigo-600 hover:underline dark:text-indigo-400">
-              Full setup guide
+              AIStudioEnhancer repository
             </a>
             {' · '}You can reuse an existing Claude Desktop or Cursor config file.
           </li>

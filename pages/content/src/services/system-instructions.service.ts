@@ -6,7 +6,7 @@
  * polluting the chat messages.
  *
  * Preserves any user-authored system instructions outside the delimited
- * `<!-- AI-STUDIO-MCP:START --> ... <!-- AI-STUDIO-MCP:END -->` block.
+ * `<!-- AISTUDIO-ENHANCER:START --> ... <!-- AISTUDIO-ENHANCER:END -->` block.
  */
 
 import { createLogger } from '@extension/shared/lib/logger';
@@ -18,8 +18,8 @@ import { generateInstructionsJson } from '../components/sidebar/Instructions/ins
 
 const logger = createLogger('SystemInstructionsService');
 
-const START_MARKER = '<!-- AI-STUDIO-MCP:START -->';
-const END_MARKER = '<!-- AI-STUDIO-MCP:END -->';
+const START_MARKER = '<!-- AISTUDIO-ENHANCER:START -->';
+const END_MARKER = '<!-- AISTUDIO-ENHANCER:END -->';
 const HIDE_OVERLAY_CLASS = 'mcp-syncing-sys-instructions';
 const HIDE_STYLE_ID = 'mcp-sys-instructions-sync-style';
 

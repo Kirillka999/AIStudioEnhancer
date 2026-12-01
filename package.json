@@ -1,13 +1,13 @@
 {
-  "name": "aistudio-mcp-extension",
+  "name": "aistudio-enhancer",
   "version": "0.7.3",
-  "description": "AI Studio MCP — Model Context Protocol tools for Google AI Studio",
+  "description": "AIStudioEnhancer — Model Context Protocol tools and enhancements for Google AI Studio",
   "license": "MIT",
   "private": true,
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "https://github.com/Kirillka999/AIStudioMCP-Extension.git"
+    "url": "https://github.com/Kirillka999/AIStudioEnhancer.git"
   },
   "type": "module",
   "scripts": {
