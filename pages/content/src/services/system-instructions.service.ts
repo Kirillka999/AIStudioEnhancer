@@ -14,6 +14,7 @@ import { useUIStore } from '../stores/ui.store';
 import { useToolStore } from '../stores/tool.store';
 import { generateInstructionsCompact } from './instruction-generator-compact';
 import { generateInstructionsJson } from './instruction-generator-json';
+import { isNewChatToSavedPromptTransition, isSamePathname } from '../utils/aistudio-url';
 
 const logger = createLogger('SystemInstructionsService');
 
@@ -74,6 +75,8 @@ export class SystemInstructionsService {
   private unsubscribeTools: (() => void) | null = null;
   private urlPollTimer: ReturnType<typeof setInterval> | null = null;
   private lastUrl = '';
+  private anchorTurnEl: HTMLElement | null = null;
+  private navVerifyTimer: ReturnType<typeof setTimeout> | null = null;
 
   static getInstance(): SystemInstructionsService {
     if (!SystemInstructionsService.instance) {
@@ -151,9 +154,38 @@ export class SystemInstructionsService {
 
     // Detect SPA navigation (e.g. clicking "New chat" or switching prompts)
     this.urlPollTimer = setInterval(() => {
+      if (!this.anchorTurnEl || !document.contains(this.anchorTurnEl)) {
+        this.anchorTurnEl = document.querySelector<HTMLElement>('ms-chat-turn');
+      }
       const current = window.location.href;
       if (current !== this.lastUrl) {
+        const prev = this.lastUrl;
         this.lastUrl = current;
+        if (isSamePathname(prev, current)) {
+          return;
+        }
+        const currentAnchor =
+          this.anchorTurnEl && document.contains(this.anchorTurnEl)
+            ? this.anchorTurnEl
+            : document.querySelector<HTMLElement>('ms-chat-turn');
+        if (isNewChatToSavedPromptTransition(prev, current) && currentAnchor) {
+          // Carry over synced signature across Google Drive first-autosave of `new_chat`
+          const prevSig = this.lastSyncedSignatureByUrl.get(prev);
+          if (prevSig) {
+            this.lastSyncedSignatureByUrl.set(current, prevSig);
+          }
+          if (this.navVerifyTimer) clearTimeout(this.navVerifyTimer);
+          this.navVerifyTimer = setTimeout(() => {
+            this.navVerifyTimer = null;
+            if (!document.contains(currentAnchor)) {
+              this.anchorTurnEl = null;
+              this.lastSyncedSignatureByUrl.delete(current);
+              this.scheduleAutoSync(400);
+            }
+          }, 600);
+          return;
+        }
+        this.anchorTurnEl = null;
         this.lastSyncedSignatureByUrl.delete(current);
         this.scheduleAutoSync(1000);
       }
@@ -173,6 +205,11 @@ export class SystemInstructionsService {
       clearInterval(this.urlPollTimer);
       this.urlPollTimer = null;
     }
+    if (this.navVerifyTimer) {
+      clearTimeout(this.navVerifyTimer);
+      this.navVerifyTimer = null;
+    }
+    this.anchorTurnEl = null;
     this.unsubscribeUI?.();
     this.unsubscribeTools?.();
     this.unsubscribeUI = null;

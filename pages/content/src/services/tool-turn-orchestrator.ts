@@ -27,6 +27,7 @@ import { mcpClient } from '../core/mcp-client';
 import { useUIStore } from '../stores/ui.store';
 import { composerBridge } from './composer-bridge';
 import { networkResponseStore, type NetworkExtractedToolCall } from './network-response-store';
+import { isNewChatToSavedPromptTransition, isSamePathname } from '../utils/aistudio-url';
 import {
   processFunctionCalls,
   setCardExecutionState,
@@ -109,6 +110,9 @@ export class ToolTurnOrchestrator {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private domObserver: MutationObserver | null = null;
   private lastUrl = '';
+  private anchorTurnEl: HTMLElement | null = null;
+  private navVerifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private reSnapshotTimer: ReturnType<typeof setTimeout> | null = null;
 
   private activeBatch: {
     turnId: string;
@@ -159,6 +163,10 @@ export class ToolTurnOrchestrator {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
       }
+      if (this.reSnapshotTimer) {
+        clearTimeout(this.reSnapshotTimer);
+        this.reSnapshotTimer = null;
+      }
       composerBridge.syncRunButtonPresentation();
     };
     window.addEventListener('mcp:prompt-submitted', this.promptSubmittedHandler);
@@ -178,9 +186,11 @@ export class ToolTurnOrchestrator {
     this.pollTimer = setInterval(() => {
       const currentUrl = window.location.href;
       if (currentUrl !== this.lastUrl) {
+        const prevUrl = this.lastUrl;
         this.lastUrl = currentUrl;
-        this.handleNavigation();
-        return;
+        if (this.handleUrlChange(prevUrl, currentUrl)) {
+          return;
+        }
       }
       this.checkGenerationState();
     }, 250);
@@ -202,6 +212,15 @@ export class ToolTurnOrchestrator {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    if (this.navVerifyTimer) {
+      clearTimeout(this.navVerifyTimer);
+      this.navVerifyTimer = null;
+    }
+    if (this.reSnapshotTimer) {
+      clearTimeout(this.reSnapshotTimer);
+      this.reSnapshotTimer = null;
+    }
+    this.anchorTurnEl = null;
     this.domObserver?.disconnect();
     this.domObserver = null;
     if (this.promptSubmittedHandler) {
@@ -235,12 +254,58 @@ export class ToolTurnOrchestrator {
     composerBridge.syncRunButtonPresentation();
   }
 
+  /**
+   * Returns true if this was an immediate navigation reset and the current tick
+   * should return early; returns false for same-chat in-place URL updates (such as
+   * Google Drive autosaving `/prompts/new_chat` -> `/prompts/<id>`).
+   */
+  private handleUrlChange(prevUrl: string, currentUrl: string): boolean {
+    if (isSamePathname(prevUrl, currentUrl)) {
+      return false;
+    }
+
+    const currentAnchor =
+      this.anchorTurnEl && document.contains(this.anchorTurnEl)
+        ? this.anchorTurnEl
+        : document.querySelector<HTMLElement>('ms-chat-turn');
+
+    if (
+      isNewChatToSavedPromptTransition(prevUrl, currentUrl) &&
+      (currentAnchor || this.isRunningTools() || composerBridge.isModelGenerating())
+    ) {
+      logger.debug(
+        `Detected new_chat -> saved prompt URL transition (${prevUrl} -> ${currentUrl}); preserving active conversation`,
+      );
+      if (this.navVerifyTimer) clearTimeout(this.navVerifyTimer);
+      this.navVerifyTimer = setTimeout(() => {
+        this.navVerifyTimer = null;
+        if (currentAnchor && !document.contains(currentAnchor)) {
+          logger.debug('Previous anchor turn unmounted after new_chat transition — treating as real navigation');
+          this.handleNavigation();
+        }
+      }, 600);
+      return false;
+    }
+
+    this.handleNavigation();
+    return true;
+  }
+
   private handleNavigation(): void {
     logger.debug('Detected URL navigation — resetting orchestrator state and snapshotting turns');
     this.cancelActiveBatch();
     this.pendingVirtualizedTurnId = null;
     this.deferredCardResults.clear();
     this.wasGenerating = false;
+    this.anchorTurnEl = null;
+    if (this.navVerifyTimer) {
+      clearTimeout(this.navVerifyTimer);
+      this.navVerifyTimer = null;
+    }
+    if (this.reSnapshotTimer) {
+      clearTimeout(this.reSnapshotTimer);
+      this.reSnapshotTimer = null;
+    }
     if (this.settleTimer) {
       clearTimeout(this.settleTimer);
       this.settleTimer = null;
@@ -252,8 +317,9 @@ export class ToolTurnOrchestrator {
     this.processedTurnIds.clear();
     this.snapshotExistingTurns();
     // Re-snapshot shortly after Angular finishes hydrating a loaded chat
-    setTimeout(() => {
-      if (!this.wasGenerating) {
+    this.reSnapshotTimer = setTimeout(() => {
+      this.reSnapshotTimer = null;
+      if (!this.isRunningTools() && !composerBridge.isModelGenerating()) {
         this.snapshotExistingTurns();
       }
     }, 1200);
@@ -265,10 +331,17 @@ export class ToolTurnOrchestrator {
       const key = turn.id || `snapshot-${idx}`;
       this.processedTurnIds.add(key);
     });
+    if (turns.length > 0 && (!this.anchorTurnEl || !document.contains(this.anchorTurnEl))) {
+      this.anchorTurnEl = turns[0];
+    }
     logger.debug(`Snapshotted ${turns.length} pre-existing turns`);
   }
 
   private checkGenerationState(): void {
+    if (!this.anchorTurnEl || !document.contains(this.anchorTurnEl)) {
+      this.anchorTurnEl = document.querySelector<HTMLElement>('ms-chat-turn');
+    }
+
     const generating = composerBridge.isModelGenerating();
 
     if (this.deferredCardResults.size > 0) {

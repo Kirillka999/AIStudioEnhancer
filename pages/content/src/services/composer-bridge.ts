@@ -25,6 +25,7 @@ import {
   type QueuedAttachmentSummary,
 } from './prompt-attachments-bridge';
 import { useUIStore } from '../stores/ui.store';
+import { isNewChatToSavedPromptTransition, isSamePathname } from '../utils/aistudio-url';
 
 const logger = createLogger('ComposerBridge');
 
@@ -103,6 +104,8 @@ export class ComposerBridge {
   private captureFocusHandler: ((e: FocusEvent) => void) | null = null;
   private savedDraft = '';
   private lastUrl = '';
+  private anchorTurnEl: HTMLElement | null = null;
+  private navVerifyTimer: ReturnType<typeof setTimeout> | null = null;
 
   static getInstance(): ComposerBridge {
     if (!ComposerBridge.instance) {
@@ -258,6 +261,11 @@ export class ComposerBridge {
     this.unsubscribeUIStore?.();
     this.unsubscribeUIStore = null;
     this.domObserver?.disconnect();
+    if (this.navVerifyTimer) {
+      clearTimeout(this.navVerifyTimer);
+      this.navVerifyTimer = null;
+    }
+    this.anchorTurnEl = null;
     this.domObserver = null;
     if (this.observerThrottleTimer) {
       clearTimeout(this.observerThrottleTimer);
@@ -665,16 +673,47 @@ export class ComposerBridge {
       if (this.observerThrottleTimer) return;
       this.observerThrottleTimer = setTimeout(() => {
         this.observerThrottleTimer = null;
+        if (!this.anchorTurnEl || !document.contains(this.anchorTurnEl)) {
+          this.anchorTurnEl = document.querySelector<HTMLElement>('ms-chat-turn');
+        }
         const currentUrl = window.location.href;
         if (currentUrl !== this.lastUrl) {
+          const prevUrl = this.lastUrl;
           this.lastUrl = currentUrl;
-          // Clear pending queue & stashed attachments on explicit navigation to a different chat
-          if (this.queuedMessages.length > 0) {
-            this.queuedMessages = [];
-            this.renderBar();
+          if (!isSamePathname(prevUrl, currentUrl)) {
+            const currentAnchor =
+              this.anchorTurnEl && document.contains(this.anchorTurnEl)
+                ? this.anchorTurnEl
+                : document.querySelector<HTMLElement>('ms-chat-turn');
+            const clearPendingForNavigation = () => {
+              this.anchorTurnEl = null;
+              if (this.queuedMessages.length > 0) {
+                this.queuedMessages = [];
+                this.renderBar();
+              }
+              void promptAttachmentsBridge.clearAllStashes();
+              this.savedDraft = '';
+            };
+
+            if (
+              isNewChatToSavedPromptTransition(prevUrl, currentUrl) &&
+              (currentAnchor || this.isModelGenerating() || this.isToolsRunningFn())
+            ) {
+              if (this.navVerifyTimer) clearTimeout(this.navVerifyTimer);
+              this.navVerifyTimer = setTimeout(() => {
+                this.navVerifyTimer = null;
+                if (currentAnchor && !document.contains(currentAnchor)) {
+                  clearPendingForNavigation();
+                }
+              }, 600);
+            } else {
+              if (this.navVerifyTimer) {
+                clearTimeout(this.navVerifyTimer);
+                this.navVerifyTimer = null;
+              }
+              clearPendingForNavigation();
+            }
           }
-          void promptAttachmentsBridge.clearAllStashes();
-          this.savedDraft = '';
         }
         this.mountIfPossible();
         this.pullUnexpectedNativeText();

@@ -37,6 +37,7 @@ Guide for AI coding agents working on **AIStudioEnhancer** — a Manifest V3 bro
 - `pages/content/src/services/tool-turn-orchestrator.ts` — Turn-based parallel MCP tool orchestrator and deferred off-screen card reconciliation.
 - `pages/content/src/services/system-instructions.service.ts` — Native AI Studio System Instructions synchronization (`instruction-generator-compact.ts`, `instruction-generator-json.ts`).
 - `pages/content/src/services/network-response-store.ts` — MakerSuite `GenerateContent` parser (skips thought parts) and JSONL call extractor.
+- `pages/content/src/utils/aistudio-url.ts` — Helpers distinguishing in-place Drive autosave transitions (`/prompts/new_chat` → `/prompts/<id>`) from real chat navigations.
 - `pages/content/src/plugins/adapters/aistudio.adapter.ts` — Google AI Studio adapter (text insertion, form submission, file attachment, URL tracking).
 - `pages/content/src/plugins/plugin-registry.ts` — Registers `AIStudioAdapter`.
 - `pages/content/src/render_prescript/` — Flicker-free JSONL tool-call parser, read-only status cards, and grouped multi-result pills (`renderer/functionBlock.ts`, `renderer/functionResult.ts`, `renderer/components.ts`, `renderer/styles.ts`).
@@ -44,7 +45,7 @@ Guide for AI coding agents working on **AIStudioEnhancer** — a Manifest V3 bro
 - `pages/options/src/Options.tsx` — Settings page (MCP server URL & transport).
 - `packages/` — Workspace packages (`shared`, `storage`, `ui`, `hmr`, `env`, `dev-utils`, `vite-config`, `i18n`, `zipper`, etc.).
 - `scripts/dev-debug-server.mjs` & `scripts/ff-debug.mjs` — Local dev debug bridge server and CLI.
-- `.github/workflows/build.yml` — Manual-only (`workflow_dispatch`) CI workflow that runs `type-check`, builds Chrome (`AIStudioEnhancer-chrome.zip`) + Firefox (`AIStudioEnhancer-firefox.xpi`) archives, uploads Actions artifacts, and publishes/updates a GitHub Release (never runs on push/PR).
+- `.github/workflows/build.yml` — Manual-only (`workflow_dispatch`) CI workflow that runs `type-check`, builds Chrome (`AIStudioEnhancer-chrome.zip`) + Firefox (`AIStudioEnhancer-firefox.xpi`, auto-signed via AMO `--channel unlisted` when `AMO_JWT_ISSUER`/`AMO_JWT_SECRET` secrets are set), uploads Actions artifacts, and publishes/updates a GitHub Release (never runs on push/PR).
 
 ---
 
@@ -178,5 +179,7 @@ node scripts/ff-debug.mjs raw '{"action":"query","params":{"selector":".mcp-aist
    Angular click handlers on `.prompt-box-container` call `nativeTextarea.focus()` if click/mouse/input events bubble up. Keep event propagation stopped on `textarea[data-mcp-user-composer="true"]` (except file/image `paste`), redirect `focusin` from the hidden native textarea back to the user textarea, and **never** call `setSelectionRange` with a pre-await cursor snapshot after async delays.
 8. **Logo / icons:**
    The extension logo (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`) is a full-color gradient mark on a transparent background — render as-is without `dark:invert`.
-9. **Verification:**
+9. **AI Studio `new_chat` Drive autosave URL transitions:**
+   A few seconds into a brand-new chat, Google AI Studio autosaves it to Drive and rewrites the URL from `/prompts/new_chat` to `/prompts/<id>` in-place without unmounting the existing `<ms-chat-turn>` DOM nodes. Never treat raw `window.location.href` changes blindly as navigation to a different chat (which would cancel/snapshot in-flight MCP tool turns or wipe queued messages); use `pages/content/src/utils/aistudio-url.ts` plus an anchor `<ms-chat-turn>` connectedness check.
+10. **Verification:**
    Always run `turbo type-check` after edits. When changing AI Studio selectors, composer logic, or UI, also verify live DOM/state via `node scripts/ff-debug.mjs` against the user's open AI Studio tab.
