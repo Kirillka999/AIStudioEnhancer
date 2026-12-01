@@ -10,6 +10,7 @@ import { composerBridge } from '../services/composer-bridge';
 import { promptAttachmentsBridge } from '../services/prompt-attachments-bridge';
 import { customSttService } from '../services/custom-stt.service';
 import { abTestBlockerService } from '../services/ab-test-blocker.service';
+import { quoteSelectionService } from '../services/quote-selection.service';
 import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
 import { networkResponseStore } from '../services/network-response-store';
 import { runSettingsUiService } from '../components/runSettings';
@@ -261,6 +262,8 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           messageQueuesEnabled: ui.messageQueuesEnabled,
           blockAbTestsEnabled: ui.blockAbTestsEnabled,
           abTestBlocker: await abTestBlockerService.refreshStatus(),
+          quoteSelectionEnabled: ui.quoteSelectionEnabled,
+          quoteButtonVisible: quoteSelectionService.isVisible(),
           customSttEnabled: ui.customSttEnabled,
           customSttConfigured: Boolean(ui.customSttServerUrl.trim()),
           customSttStatus: customSttService.getStatus(),

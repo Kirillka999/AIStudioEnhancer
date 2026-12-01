@@ -301,6 +301,26 @@ class PromptAttachmentsBridge {
     }
   }
 
+  public async attachTextFile(opts: { name: string; content: string; mimeType?: string }): Promise<boolean> {
+    this.initialize();
+    try {
+      const res = await this.request<{ ok?: boolean; method?: string; error?: string }>('attach-text-file', {
+        name: opts.name,
+        content: opts.content,
+        mimeType: opts.mimeType ?? 'text/plain',
+      });
+      if (!res?.ok) {
+        logger.warn('attachTextFile failed:', res?.error || 'unknown error');
+        return false;
+      }
+      logger.debug(`Attached text file via ${res.method || 'bridge'}: ${opts.name}`);
+      return true;
+    } catch (err) {
+      logger.warn('attachTextFile RPC error:', err);
+      return false;
+    }
+  }
+
   private updateCachedState(next: PromptAttachmentsState): void {
     this.cachedState = next;
     for (const listener of this.listeners) {

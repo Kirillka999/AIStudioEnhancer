@@ -504,6 +504,69 @@
       return buildStateSnapshot();
     }
 
+    if (action === 'attach-text-file') {
+      var fileName = String(params.name || 'Quote.txt');
+      var fileContent = String(params.content || '');
+      var mimeType = String(params.mimeType || 'text/plain');
+      if (!fileContent) {
+        return { ok: false, error: 'Empty file content' };
+      }
+
+      var file = new File([fileContent], fileName, { type: mimeType });
+      var dt = new DataTransfer();
+      dt.items.add(file);
+
+      // Primary path: dispatch a page-realm paste event onto AI Studio's [msFileCopyPaste]
+      // container so AI Studio processes it via its native paste pipeline (which sets `ud`
+      // dataUrl, enabling both the Inline media button and native preview modal).
+      var pasteTarget =
+        document.querySelector('ms-prompt-box .prompt-box-container[msfilecopypaste]') ||
+        document.querySelector('ms-prompt-box .prompt-box-container') ||
+        document.querySelector('.prompt-box-container');
+
+      if (pasteTarget) {
+        try {
+          var pasteEv = new ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          });
+          if (!pasteEv.clipboardData || !pasteEv.clipboardData.items || pasteEv.clipboardData.items.length === 0) {
+            try {
+              Object.defineProperty(pasteEv, 'clipboardData', {
+                value: dt,
+                configurable: true,
+              });
+            } catch (_) {
+              /* ignore */
+            }
+          }
+          pasteTarget.dispatchEvent(pasteEv);
+          if (pasteEv.defaultPrevented) {
+            return { ok: true, method: 'paste' };
+          }
+        } catch (_) {
+          /* fall through to file input fallback */
+        }
+      }
+
+      // Fallback path: native hidden file input inside ms-add-media-button
+      var fileInput =
+        document.querySelector('ms-prompt-box input[type="file"][data-test-upload-file-input]') ||
+        document.querySelector('ms-prompt-box input[type="file"]');
+      if (fileInput) {
+        try {
+          fileInput.files = dt.files;
+          fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          return { ok: true, method: 'file-input' };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+
+      return { ok: false, error: 'Could not find AI Studio prompt box paste target or file input' };
+    }
+
     var sig = resolveAttachmentsSignal(capturedService);
     if (!sig) {
       return { ok: false, error: 'Prompt attachments service not captured yet' };

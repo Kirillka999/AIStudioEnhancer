@@ -25,6 +25,8 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMc
   const setMessageQueuesEnabled = useUIStore(s => s.setMessageQueuesEnabled);
   const blockAbTestsEnabled = useUIStore(s => s.blockAbTestsEnabled);
   const setBlockAbTestsEnabled = useUIStore(s => s.setBlockAbTestsEnabled);
+  const quoteSelectionEnabled = useUIStore(s => s.quoteSelectionEnabled);
+  const setQuoteSelectionEnabled = useUIStore(s => s.setQuoteSelectionEnabled);
   const customSttEnabled = useUIStore(s => s.customSttEnabled);
   const customSttServerUrl = useUIStore(s => s.customSttServerUrl);
   const setCustomSttEnabled = useUIStore(s => s.setCustomSttEnabled);
@@ -114,6 +116,19 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMc
                 checked={blockAbTestsEnabled}
                 ariaLabel="Toggle Block A/B tests"
                 onChange={next => setBlockAbTestsEnabled(next)}
+              />
+            </div>
+          </div>
+
+          <div className="ase-setting-row">
+            <div className="ase-setting-label-wrap">
+              <p className="ase-setting-label">Quote selection</p>
+            </div>
+            <div className="ase-setting-actions">
+              <SlideSwitch
+                checked={quoteSelectionEnabled}
+                ariaLabel="Toggle Quote selection"
+                onChange={next => setQuoteSelectionEnabled(next)}
               />
             </div>
           </div>

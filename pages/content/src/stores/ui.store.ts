@@ -20,6 +20,7 @@ export interface UIState {
   mcpEnabled: boolean; // Separate MCP toggle state that persists across page refreshes
   messageQueuesEnabled: boolean; // Toggle for message queueing while generating or running tools
   blockAbTestsEnabled: boolean; // Prevent AI Studio from opting GenerateContent requests into inline A/B voting
+  quoteSelectionEnabled: boolean; // Show floating Quote button when selecting text in chat turns
   customSttEnabled: boolean; // Replace AI Studio mic button with custom WebSocket STT
   customSttServerUrl: string; // Base URL or WS URL of custom STT server
   customSttApiKey: string; // API key sent as api_key query param
@@ -42,6 +43,7 @@ export interface UIState {
   setMCPEnabled: (enabled: boolean, reason?: string) => void; // Action to control MCP state
   setMessageQueuesEnabled: (enabled: boolean) => void;
   setBlockAbTestsEnabled: (enabled: boolean) => void;
+  setQuoteSelectionEnabled: (enabled: boolean) => void;
   setCustomSttEnabled: (enabled: boolean) => void;
   setCustomSttConfig: (config: { serverUrl?: string; apiKey?: string }) => void;
 }
@@ -72,7 +74,7 @@ export const initialUserPreferences: UserPreferences = {
   autoSubmitDelay: 2,   // Default delay in seconds
 };
 
-const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSidebar' | 'setSidebarVisibility' | 'updatePreferences' | 'addNotification' | 'addRemoteNotification' | 'removeNotification' | 'dismissNotification' | 'clearNotifications' | 'openModal' | 'closeModal' | 'setGlobalLoading' | 'setTheme' | 'setMCPEnabled' | 'setMessageQueuesEnabled' | 'setBlockAbTestsEnabled' | 'setCustomSttEnabled' | 'setCustomSttConfig'> = {
+const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSidebar' | 'setSidebarVisibility' | 'updatePreferences' | 'addNotification' | 'addRemoteNotification' | 'removeNotification' | 'dismissNotification' | 'clearNotifications' | 'openModal' | 'closeModal' | 'setGlobalLoading' | 'setTheme' | 'setMCPEnabled' | 'setMessageQueuesEnabled' | 'setBlockAbTestsEnabled' | 'setQuoteSelectionEnabled' | 'setCustomSttEnabled' | 'setCustomSttConfig'> = {
   sidebar: initialSidebarState,
   preferences: initialUserPreferences,
   notifications: [],
@@ -82,6 +84,7 @@ const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSi
   mcpEnabled: true, // Default to enabled - user must explicitly disable MCP
   messageQueuesEnabled: true, // Default to enabled - user can toggle off in Run settings
   blockAbTestsEnabled: true, // Default to enabled - prevent random inline A/B preference tests
+  quoteSelectionEnabled: true, // Default to enabled - show floating Quote button on chat text selection
   customSttEnabled: false,
   customSttServerUrl: '',
   customSttApiKey: '',
@@ -289,6 +292,11 @@ export const useUIStore = create<UIState>()(
           logger.debug(`Block A/B tests toggle set to ${enabled}`);
         },
 
+        setQuoteSelectionEnabled: (enabled: boolean) => {
+          set({ quoteSelectionEnabled: enabled });
+          logger.debug(`Quote selection toggle set to ${enabled}`);
+        },
+
         setCustomSttEnabled: (enabled: boolean) => {
           set({ customSttEnabled: enabled });
           logger.debug(`Custom STT toggle set to ${enabled}`);
@@ -318,6 +326,7 @@ export const useUIStore = create<UIState>()(
           mcpEnabled: state.mcpEnabled, // Persist MCP toggle state across page refreshes
           messageQueuesEnabled: state.messageQueuesEnabled,
           blockAbTestsEnabled: state.blockAbTestsEnabled,
+          quoteSelectionEnabled: state.quoteSelectionEnabled,
           customSttEnabled: state.customSttEnabled,
           customSttServerUrl: state.customSttServerUrl,
           customSttApiKey: state.customSttApiKey,
