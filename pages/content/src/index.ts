@@ -36,64 +36,10 @@ import { initializeAllServices, cleanupAllServices } from './services';
 import { initDevDebugInspector } from './dev/debug-inspector';
 import { createLogger } from '@extension/shared/lib/logger';
 
-// Add this as a global recovery mechanism for the sidebar
-
 const logger = createLogger('content_script');
 
-function setupSidebarRecovery(): void {
-  // Watch for the case where push mode is enabled but sidebar isn't visible
-  setInterval(() => { // lives as long as the page; no cleanup needed
-    try {
-      // Check if there's an active sidebar manager
-      const sidebarManager = (window as any).activeSidebarManager;
-      if (!sidebarManager) return;
-
-      // Get HTML element to check for push-mode-enabled class
-      const htmlElement = document.documentElement;
-
-      // Check if push mode is enabled but host is invisible or missing
-      if (htmlElement.classList.contains('push-mode-enabled')) {
-        const shadowHost = sidebarManager.getShadowHost();
-
-        // If shadow host exists but is not visible, force it
-        if (shadowHost) {
-          if (
-            shadowHost.style.display !== 'block' ||
-            window.getComputedStyle(shadowHost).display === 'none' ||
-            shadowHost.style.opacity !== '1' ||
-            parseFloat(window.getComputedStyle(shadowHost).opacity) < 0.9
-          ) {
-            logMessage('[SidebarRecovery] Detected invisible sidebar with push mode enabled, forcing visibility');
-            shadowHost.style.display = 'block';
-            shadowHost.style.opacity = '1';
-            shadowHost.classList.add('initialized');
-
-            // OPTIMIZATION: Don't force a re-render unless absolutely necessary
-            // The sidebar content should automatically update through React state management
-            logMessage(
-              '[SidebarRecovery] Sidebar visibility restored - skipping re-render to avoid performance issues',
-            );
-            // sidebarManager.refreshContent();
-          }
-        } else {
-          // If shadow host doesn't exist but push mode is enabled,
-          // try to re-initialize the sidebar
-          logMessage('[SidebarRecovery] Push mode enabled but shadow host missing, re-initializing sidebar');
-          sidebarManager.initialize().then(() => {
-            sidebarManager.show();
-          });
-        }
-      }
-    } catch (error) {
-      logger.error('[SidebarRecovery] Error:', error);
-    }
-  }, 1000); // Check every second
-
-  logMessage('[SidebarRecovery] Sidebar recovery mechanism set up');
-}
-
 /**
- * Content Script Entry Point - Session 10 Implementation
+ * Content Script Entry Point
  */
 
 // Initialize the centralized logger system
@@ -101,14 +47,11 @@ function setupSidebarRecovery(): void {
 // - Development (import.meta.env.DEV): All logs enabled (DEBUG level)
 // - Production (import.meta.env.PROD): Only errors enabled (ERROR level)
 initializeLogger();
-logMessage('Content script loaded - initializing with Session 10 architecture');
+logMessage('Content script loaded - initializing AIStudioEnhancer');
 
 if (import.meta.env.MODE === 'development') {
   initDevDebugInspector();
 }
-
-// Add this call right before your existing script loads
-setupSidebarRecovery();
 
 // Initialize the renderer at the earliest possible moment (styles are injected automatically)
 // This ensures function call blocks are hidden before they can be seen by the user

@@ -105,6 +105,7 @@ export class ToolTurnOrchestrator {
   private isSettlingTurn = false;
   private awaitingGenerationUntil = 0;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  private observerThrottleTimer: ReturnType<typeof setTimeout> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private domObserver: MutationObserver | null = null;
   private lastUrl = '';
@@ -112,9 +113,10 @@ export class ToolTurnOrchestrator {
   private activeBatch: {
     turnId: string;
     cancelled: boolean;
+    calls: CollectedToolCall[];
   } | null = null;
 
-  private promptSubmittedHandler: (() => void) | null = null;
+  private promptSubmittedHandler: ((ev: Event) => void) | null = null;
 
   static getInstance(): ToolTurnOrchestrator {
     if (!ToolTurnOrchestrator.instance) {
@@ -125,14 +127,16 @@ export class ToolTurnOrchestrator {
 
   /**
    * True whenever tools are running OR we are in the settle/handoff window between
-   * model generation ending and tool execution starting (or right after sending tool results).
-   * Prevents any gap where a user submission could race ahead of tool execution.
+   * model generation ending and tool execution starting (or waiting for Gemini to
+   * start generating after sending `<function_result>`).
+   * Prevents any gap where a queued user message could cut into a tool-call loop.
    */
   public isRunningTools(): boolean {
     return (
       this.activeBatch !== null ||
       this.isSettlingTurn ||
       this.settleTimer !== null ||
+      this.wasGenerating ||
       Date.now() < this.awaitingGenerationUntil
     );
   }
@@ -143,28 +147,32 @@ export class ToolTurnOrchestrator {
     this.lastUrl = window.location.href;
 
     composerBridge.setToolsRunningProvider(() => this.isRunningTools());
+    composerBridge.setToolsCancelHandler(() => this.cancelActiveBatch());
 
     this.snapshotExistingTurns();
 
-    this.promptSubmittedHandler = () => {
-      // Mark that we expect an upcoming model generation
-      this.wasGenerating = true;
-      this.awaitingGenerationUntil = Date.now() + 2000;
+    this.promptSubmittedHandler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ isSystem?: boolean }>).detail;
+      // Wait for AI Studio to transition Run -> Stop before treating idle as turn-complete
+      this.awaitingGenerationUntil = Date.now() + (detail?.isSystem ? 8000 : 4000);
       if (this.settleTimer) {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
       }
+      composerBridge.syncRunButtonPresentation();
     };
     window.addEventListener('mcp:prompt-submitted', this.promptSubmittedHandler);
 
     this.domObserver = new MutationObserver(() => {
-      this.checkGenerationState();
+      if (this.observerThrottleTimer) return;
+      this.observerThrottleTimer = setTimeout(() => {
+        this.observerThrottleTimer = null;
+        this.checkGenerationState();
+      }, 80);
     });
     this.domObserver.observe(document.body, {
       childList: true,
       subtree: true,
-      attributes: true,
-      attributeFilter: ['aria-disabled', 'class'],
     });
 
     this.pollTimer = setInterval(() => {
@@ -186,6 +194,10 @@ export class ToolTurnOrchestrator {
       clearTimeout(this.settleTimer);
       this.settleTimer = null;
     }
+    if (this.observerThrottleTimer) {
+      clearTimeout(this.observerThrottleTimer);
+      this.observerThrottleTimer = null;
+    }
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
@@ -200,11 +212,27 @@ export class ToolTurnOrchestrator {
   }
 
   public cancelActiveBatch(): void {
-    if (!this.activeBatch) return;
-    logger.debug(`Cancelling active tool batch for turn ${this.activeBatch.turnId}`);
-    this.activeBatch.cancelled = true;
-    this.activeBatch = null;
-    composerBridge.setToolBanner({ active: false, label: '' });
+    if (this.activeBatch) {
+      logger.debug(`Cancelling active tool batch for turn ${this.activeBatch.turnId}`);
+      this.activeBatch.cancelled = true;
+      for (const c of this.activeBatch.calls) {
+        if (c.blockEl && c.blockEl.classList.contains('exec-running')) {
+          setCardExecutionResult(c.blockEl, false, 'Cancelled by user');
+        }
+      }
+      this.activeBatch = null;
+    }
+    this.awaitingGenerationUntil = 0;
+    this.wasGenerating = false;
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+    if (this.observerThrottleTimer) {
+      clearTimeout(this.observerThrottleTimer);
+      this.observerThrottleTimer = null;
+    }
+    composerBridge.syncRunButtonPresentation();
   }
 
   private handleNavigation(): void {
@@ -216,6 +244,10 @@ export class ToolTurnOrchestrator {
     if (this.settleTimer) {
       clearTimeout(this.settleTimer);
       this.settleTimer = null;
+    }
+    if (this.observerThrottleTimer) {
+      clearTimeout(this.observerThrottleTimer);
+      this.observerThrottleTimer = null;
     }
     this.processedTurnIds.clear();
     this.snapshotExistingTurns();
@@ -248,12 +280,19 @@ export class ToolTurnOrchestrator {
       this.awaitingGenerationUntil = 0;
       if (this.pendingVirtualizedTurnId) {
         this.pendingVirtualizedTurnId = null;
-        composerBridge.setToolBanner({ active: false, label: '' });
       }
       if (this.settleTimer) {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
       }
+      composerBridge.syncRunButtonPresentation();
+      return;
+    }
+
+    // While waiting for AI Studio to kick off generation after a prompt/tool-result submit,
+    // do not prematurely trigger turn-completion or queue flush.
+    if (Date.now() < this.awaitingGenerationUntil) {
+      composerBridge.syncRunButtonPresentation();
       return;
     }
 
@@ -265,7 +304,6 @@ export class ToolTurnOrchestrator {
       if (pendingTurn && this.isModelTurn(pendingTurn) && this.isTurnContentMounted(pendingTurn)) {
         logger.debug(`Virtualized turn ${this.pendingVirtualizedTurnId} mounted — resuming completion check`);
         this.pendingVirtualizedTurnId = null;
-        composerBridge.setToolBanner({ active: false, label: '' });
         void this.onModelTurnCompleted();
         return;
       }
@@ -282,6 +320,8 @@ export class ToolTurnOrchestrator {
         void this.onModelTurnCompleted();
       }, 380);
     }
+
+    composerBridge.syncRunButtonPresentation();
   }
 
   private getLatestNonThoughtTurn(): HTMLElement | null {
@@ -425,17 +465,19 @@ export class ToolTurnOrchestrator {
     try {
       const lastTurn = this.getLatestNonThoughtTurn();
       if (!lastTurn || !this.isModelTurn(lastTurn)) {
-        logger.debug('Latest turn is not a non-thought Model turn; flushing user queue if idle');
+        // Never flush queued user messages when the latest turn is still a User turn
+        // (e.g. a `<function_result>` waiting for Gemini's next turn).
+        logger.debug('Latest turn is not a non-thought Model turn; skipping queue flush');
         this.isSettlingTurn = false;
-        await composerBridge.flushQueueIfIdle();
+        composerBridge.syncRunButtonPresentation();
         return;
       }
 
       const turnId = lastTurn.id || `turn-anon-${Date.now()}`;
       if (this.processedTurnIds.has(turnId)) {
-        logger.debug(`Turn ${turnId} already processed; flushing user queue if idle`);
+        logger.debug(`Turn ${turnId} already processed; skipping queue flush`);
         this.isSettlingTurn = false;
-        await composerBridge.flushQueueIfIdle();
+        composerBridge.syncRunButtonPresentation();
         return;
       }
 
@@ -452,6 +494,8 @@ export class ToolTurnOrchestrator {
             );
             this.isSettlingTurn = false;
             this.awaitingGenerationUntil = 0;
+            this.wasGenerating = false;
+            composerBridge.syncRunButtonPresentation();
             await composerBridge.flushQueueIfIdle();
             return;
           }
@@ -468,16 +512,8 @@ export class ToolTurnOrchestrator {
         logger.debug(`Turn ${turnId} content is currently virtualized (off-screen); deferring until mounted`);
         this.pendingVirtualizedTurnId = turnId;
         this.awaitingGenerationUntil = 0;
-        composerBridge.setToolBanner({
-          active: true,
-          spinner: false,
-          label: 'Model replied below (off-screen) — waiting to check for tool calls',
-          actionLabel: 'Jump to reply ↓',
-          onAction: () => {
-            lastTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
-          },
-        });
         this.isSettlingTurn = false;
+        composerBridge.syncRunButtonPresentation();
         return;
       }
 
@@ -499,6 +535,8 @@ export class ToolTurnOrchestrator {
         );
         this.isSettlingTurn = false;
         this.awaitingGenerationUntil = 0;
+        this.wasGenerating = false;
+        composerBridge.syncRunButtonPresentation();
         await composerBridge.flushQueueIfIdle();
         return;
       }
@@ -507,36 +545,17 @@ export class ToolTurnOrchestrator {
       await this.executeTurnBatch(turnId, calls);
     } finally {
       this.isSettlingTurn = false;
+      composerBridge.syncRunButtonPresentation();
     }
   }
 
   private async executeTurnBatch(turnId: string, calls: CollectedToolCall[]): Promise<void> {
-    const batch = { turnId, cancelled: false };
+    const batch = { turnId, cancelled: false, calls };
     this.activeBatch = batch;
+    composerBridge.syncRunButtonPresentation();
 
     const total = calls.length;
-    let completed = 0;
     const deferredForTurn: DeferredCardResult[] = [];
-
-    const updateBanner = () => {
-      if (batch.cancelled) return;
-      const label =
-        total === 1
-          ? `Running ${calls[0].meta.functionName}…`
-          : `Running ${total} tools in parallel (${completed}/${total} done)…`;
-      composerBridge.setToolBanner({
-        active: true,
-        label,
-        onCancel: () => {
-          this.cancelActiveBatch();
-          calls.forEach(c => {
-            if (c.blockEl && c.blockEl.classList.contains('exec-running')) {
-              setCardExecutionResult(c.blockEl, false, 'Cancelled by user');
-            }
-          });
-        },
-      });
-    };
 
     logger.debug(
       `Executing ${total} tool call(s) in parallel for turn ${turnId}:`,
@@ -546,7 +565,6 @@ export class ToolTurnOrchestrator {
     calls.forEach(c => {
       if (c.blockEl) setCardExecutionState(c.blockEl, 'running');
     });
-    updateBanner();
 
     if (!mcpClient || !mcpClient.isReady()) {
       const errMsg = 'MCP client is not connected. Please connect to your MCP server.';
@@ -554,7 +572,7 @@ export class ToolTurnOrchestrator {
         if (c.blockEl) setCardExecutionResult(c.blockEl, false, errMsg);
       });
       this.activeBatch = null;
-      composerBridge.setToolBanner({ active: false, label: '' });
+      composerBridge.syncRunButtonPresentation();
       return;
     }
 
@@ -564,7 +582,6 @@ export class ToolTurnOrchestrator {
         const result = await mcpClient.callTool(call.meta.functionName, call.meta.params);
         const durationMs = performance.now() - t0;
         const rawText = extractRawResultText(result);
-        completed += 1;
         if (!batch.cancelled) {
           if (call.blockEl && document.contains(call.blockEl)) {
             setCardExecutionResult(call.blockEl, true, result, durationMs);
@@ -577,7 +594,6 @@ export class ToolTurnOrchestrator {
               durationMs,
             });
           }
-          updateBanner();
         }
         return {
           callId: call.meta.callId,
@@ -588,7 +604,6 @@ export class ToolTurnOrchestrator {
       } catch (err) {
         const durationMs = performance.now() - t0;
         const errorMsg = formatToolError(err);
-        completed += 1;
         if (!batch.cancelled) {
           if (call.blockEl && document.contains(call.blockEl)) {
             setCardExecutionResult(call.blockEl, false, errorMsg, durationMs);
@@ -601,7 +616,6 @@ export class ToolTurnOrchestrator {
               durationMs,
             });
           }
-          updateBanner();
         }
         return {
           callId: call.meta.callId,
@@ -621,6 +635,7 @@ export class ToolTurnOrchestrator {
 
     if (batch.cancelled) {
       logger.debug(`Tool batch for turn ${turnId} was cancelled — not sending results`);
+      composerBridge.syncRunButtonPresentation();
       return;
     }
 
@@ -641,20 +656,21 @@ export class ToolTurnOrchestrator {
       .map(r => `<function_result call_id="${r.callId}">\n${r.output}\n</function_result>`)
       .join('\n\n');
 
-    this.awaitingGenerationUntil = Date.now() + 2500;
+    // Hold busy state across the handoff until Gemini starts generating the follow-up turn
+    this.awaitingGenerationUntil = Date.now() + 8000;
     this.activeBatch = null;
-    composerBridge.setToolBanner({
-      active: true,
-      label: total === 1 ? 'Sending tool result…' : `Sending ${total} tool results…`,
-    });
+    composerBridge.syncRunButtonPresentation();
 
     const sent = await composerBridge.sendSystemMessage(combinedMessage);
-    composerBridge.setToolBanner({ active: false, label: '' });
 
     if (!sent) {
       this.awaitingGenerationUntil = 0;
+      composerBridge.syncRunButtonPresentation();
       logger.error(`Failed to auto-send combined tool results for turn ${turnId}`);
     } else {
+      // Refresh handoff window after send completes so queued messages never race ahead of Gemini
+      this.awaitingGenerationUntil = Date.now() + 8000;
+      composerBridge.syncRunButtonPresentation();
       logger.debug(`Auto-sent combined tool results (${orderedResults.length} call(s)) for turn ${turnId}`);
     }
   }

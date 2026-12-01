@@ -12,7 +12,6 @@ import { useConfigStore } from '../stores/config.store';
 import type { AdapterPlugin, PluginRegistration, PluginContext, AdapterConfig, AdapterCapability, PluginType } from './plugin-types';
 import { createLogger } from '@extension/shared/lib/logger';
 import { AIStudioAdapter } from './adapters/aistudio.adapter';
-import { SidebarPlugin } from './sidebar.plugin';
 
 
 const logger = createLogger('PluginRegistry');
@@ -666,22 +665,6 @@ class PluginRegistry {
 
   private async registerBuiltInAdapters(): Promise<void> {
     try {
-      // Register SidebarPlugin first (highest priority core functionality) - EAGERLY INITIALIZED
-      const sidebarPlugin = new SidebarPlugin();
-      await this.register(sidebarPlugin, {
-        id: 'sidebar-plugin',
-        name: 'Sidebar Plugin',
-        description: 'Sidebar management plugin that auto-shows on page load',
-        version: '1.0.0',
-        enabled: true,
-        priority: 1, // Highest priority for core UI functionality
-        settings: {
-          logLevel: 'info',
-          autoShow: true,
-          showDelay: 1000,
-        },
-      });
-
       // Register AIStudioAdapter factory for Google AI Studio
       this.registerAdapterFactory({
         name: 'aistudio-adapter',
@@ -704,7 +687,7 @@ class PluginRegistry {
         },
       });
 
-      logger.debug(` Successfully registered SidebarPlugin (initialized) and ${this.adapterFactories.size} adapter factories (lazy)`);
+      logger.debug(` Successfully registered ${this.adapterFactories.size} adapter factories (lazy)`);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown registration error';
       logger.error('[PluginRegistry] Failed to register built-in adapters:', errorMessage);

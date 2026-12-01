@@ -19,11 +19,14 @@
 
 import { createLogger } from '@extension/shared/lib/logger';
 import { systemInstructionsService } from './system-instructions.service';
+import { useUIStore } from '../stores/ui.store';
 
 const logger = createLogger('ComposerBridge');
 
 const STYLE_ID = 'mcp-composer-bridge-styles';
 const BAR_HOST_ID = 'mcp-composer-bar-host';
+const OVERRIDE_BTN_ID = 'ase-run-override-btn';
+const RUN_HOST_HIDDEN_CLASS = 'ase-run-host-hidden';
 const USER_TEXTAREA_ATTR = 'data-mcp-user-composer';
 const NATIVE_HIDDEN_CLASS = 'mcp-native-transport-hidden';
 const CAN_SEND_ATTR = 'data-mcp-user-has-text';
@@ -32,15 +35,6 @@ export interface QueuedUserMessage {
   id: string;
   text: string;
   createdAt: number;
-}
-
-export interface ToolRunBannerState {
-  active: boolean;
-  label: string;
-  spinner?: boolean;
-  actionLabel?: string;
-  onAction?: () => void;
-  onCancel?: () => void;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -81,14 +75,18 @@ export class ComposerBridge {
   private barShadow: ShadowRoot | null = null;
 
   private queuedMessages: QueuedUserMessage[] = [];
-  private toolBanner: ToolRunBannerState = { active: false, label: '' };
   private isToolsRunningFn: () => boolean = () => false;
+  private cancelToolsFn: () => void = () => {};
+  private unsubscribeUIStore: (() => void) | null = null;
+  private overrideBtn: HTMLButtonElement | null = null;
+  private lastOverrideMode: 'none' | 'stop' | 'run' = 'none';
 
   private isSending = false;
   private isInternalSubmitClick = false;
   private sendChain: Promise<boolean> = Promise.resolve(true);
 
   private domObserver: MutationObserver | null = null;
+  private observerThrottleTimer: ReturnType<typeof setTimeout> | null = null;
   private ensureInterval: ReturnType<typeof setInterval> | null = null;
   private captureClickHandler: ((e: MouseEvent) => void) | null = null;
   private captureFocusHandler: ((e: FocusEvent) => void) | null = null;
@@ -106,6 +104,10 @@ export class ComposerBridge {
     this.isToolsRunningFn = fn;
   }
 
+  public setToolsCancelHandler(fn: () => void): void {
+    this.cancelToolsFn = fn;
+  }
+
   public initialize(): void {
     if (this.isInitialized) return;
     this.isInitialized = true;
@@ -116,12 +118,37 @@ export class ComposerBridge {
     this.setupGlobalInterceptors();
     this.setupObservers();
 
+    this.unsubscribeUIStore = useUIStore.subscribe((state, prevState) => {
+      if (state.messageQueuesEnabled !== prevState.messageQueuesEnabled) {
+        if (!state.messageQueuesEnabled && this.queuedMessages.length > 0) {
+          // Restore queued messages back to the user's draft so nothing is lost
+          const restored = this.queuedMessages.map(m => m.text).join('\n');
+          this.queuedMessages = [];
+          const ta = this.getUserTextarea();
+          if (ta) {
+            ta.value = ta.value ? `${restored}\n${ta.value}` : restored;
+            this.savedDraft = ta.value;
+            this.syncUserTextareaHeight(ta);
+            this.syncCanSendAttr(ta);
+          }
+          this.renderBar();
+        }
+        this.syncRunButtonPresentation();
+      }
+    });
+
     logger.debug('ComposerBridge initialized');
   }
 
   public cleanup(): void {
+    this.unsubscribeUIStore?.();
+    this.unsubscribeUIStore = null;
     this.domObserver?.disconnect();
     this.domObserver = null;
+    if (this.observerThrottleTimer) {
+      clearTimeout(this.observerThrottleTimer);
+      this.observerThrottleTimer = null;
+    }
     if (this.ensureInterval) {
       clearInterval(this.ensureInterval);
       this.ensureInterval = null;
@@ -141,6 +168,13 @@ export class ComposerBridge {
       nativeTa.removeAttribute('aria-hidden');
       nativeTa.tabIndex = 0;
     }
+
+    document.querySelectorAll(`ms-run-button.${RUN_HOST_HIDDEN_CLASS}`).forEach(el => {
+      el.classList.remove(RUN_HOST_HIDDEN_CLASS);
+    });
+    this.overrideBtn?.remove();
+    this.overrideBtn = null;
+    this.lastOverrideMode = 'none';
 
     this.userTextarea?.remove();
     this.userTextarea = null;
@@ -191,9 +225,118 @@ export class ComposerBridge {
     return [...this.queuedMessages];
   }
 
-  public setToolBanner(state: ToolRunBannerState): void {
-    this.toolBanner = state;
-    this.renderBar();
+  /**
+   * Synchronize the visual Run / Stop button state based on `messageQueuesEnabled`,
+   * whether Gemini is generating, whether MCP tools are running, and whether the user
+   * has text in the draft input.
+   */
+  public syncRunButtonPresentation(): void {
+    const runHost = document.querySelector<HTMLElement>('ms-run-button');
+    if (!runHost || !runHost.parentElement) return;
+
+    const queuesOn = useUIStore.getState().messageQueuesEnabled;
+    const modelGenerating = this.isModelGenerating();
+    const toolsBusy = this.isToolsRunningFn() || this.isSending;
+    const userTa = this.getUserTextarea();
+    const hasUserText = Boolean(userTa && userTa.value.trim().length > 0);
+
+    let desiredMode: 'none' | 'stop' | 'run' = 'none';
+
+    if (queuesOn) {
+      // With Message queues enabled:
+      // - When busy (generating or running tools): Run button is always active & queues on click.
+      // - When idle: native ms-run-button handles normal Run.
+      if (modelGenerating || toolsBusy) {
+        desiredMode = 'run';
+      }
+    } else {
+      // With Message queues disabled (original AI Studio behavior):
+      // - While model generates: native ms-run-button already renders spinner + Stop.
+      // - While MCP tools execute (after model turn finished): show identical spinner + Stop
+      //   override button that cancels the active tool batch on click.
+      if (!modelGenerating && toolsBusy) {
+        desiredMode = 'stop';
+      }
+    }
+
+    if (desiredMode === 'none') {
+      if (runHost.classList.contains(RUN_HOST_HIDDEN_CLASS)) {
+        runHost.classList.remove(RUN_HOST_HIDDEN_CLASS);
+      }
+      if (this.overrideBtn && document.contains(this.overrideBtn) && this.overrideBtn.style.display !== 'none') {
+        this.overrideBtn.style.display = 'none';
+      }
+      this.lastOverrideMode = 'none';
+      return;
+    }
+
+    // Ensure override button exists right next to `ms-run-button`
+    let btn = this.overrideBtn;
+    if (!btn || !document.contains(btn) || btn.parentElement !== runHost.parentElement) {
+      document.getElementById(OVERRIDE_BTN_ID)?.remove();
+      btn = document.createElement('button');
+      btn.id = OVERRIDE_BTN_ID;
+      btn.type = 'button';
+      btn.className = 'ase-run-override-btn';
+      btn.addEventListener('click', (e: MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.lastOverrideMode === 'stop') {
+          this.cancelToolsFn();
+          this.syncRunButtonPresentation();
+        } else if (this.lastOverrideMode === 'run') {
+          void this.handleUserSubmit();
+        }
+      });
+      runHost.insertAdjacentElement('afterend', btn);
+      this.overrideBtn = btn;
+      this.lastOverrideMode = 'none';
+    }
+
+    if (!runHost.classList.contains(RUN_HOST_HIDDEN_CLASS)) {
+      runHost.classList.add(RUN_HOST_HIDDEN_CLASS);
+    }
+    if (btn.style.display !== 'inline-flex') {
+      btn.style.display = 'inline-flex';
+    }
+
+    if (desiredMode === 'stop') {
+      if (this.lastOverrideMode !== 'stop') {
+        btn.setAttribute('aria-label', 'Stop');
+        if (btn.hasAttribute('aria-disabled')) btn.removeAttribute('aria-disabled');
+        if (btn.classList.contains('ase-run-override-btn--muted')) {
+          btn.classList.remove('ase-run-override-btn--muted');
+        }
+        btn.innerHTML =
+          '<span class="material-symbols-outlined notranslate ase-run-spinner" aria-hidden="true">progress_activity</span>' +
+          '<span>Stop</span>';
+        this.lastOverrideMode = 'stop';
+      }
+    } else {
+      // desiredMode === 'run'
+      const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
+      if (this.lastOverrideMode !== 'run') {
+        btn.setAttribute('aria-label', 'Run');
+        btn.innerHTML =
+          '<span>Run</span>' +
+          (isMac
+            ? '<span class="material-symbols-outlined notranslate ase-run-key-icon" aria-hidden="true">keyboard_command_key</span>'
+            : '<span class="ase-run-key-text" aria-hidden="true">Ctrl</span>') +
+          '<span class="material-symbols-outlined notranslate ase-run-key-icon" aria-hidden="true">keyboard_return</span>';
+        this.lastOverrideMode = 'run';
+      }
+      if (hasUserText) {
+        if (btn.hasAttribute('aria-disabled')) btn.removeAttribute('aria-disabled');
+        if (btn.classList.contains('ase-run-override-btn--muted')) {
+          btn.classList.remove('ase-run-override-btn--muted');
+        }
+      } else {
+        if (btn.getAttribute('aria-disabled') !== 'true') btn.setAttribute('aria-disabled', 'true');
+        if (!btn.classList.contains('ase-run-override-btn--muted')) {
+          btn.classList.add('ase-run-override-btn--muted');
+        }
+      }
+    }
   }
 
   /**
@@ -227,6 +370,7 @@ export class ComposerBridge {
    * Flush the next queued user message once Gemini and all MCP tools are idle.
    */
   public async flushQueueIfIdle(): Promise<boolean> {
+    if (!useUIStore.getState().messageQueuesEnabled) return false;
     if (this.queuedMessages.length === 0) return false;
     if (this.isBusy()) return false;
 
@@ -303,8 +447,86 @@ export class ComposerBridge {
         pointer-events: auto !important;
         cursor: pointer !important;
         opacity: 1 !important;
-        background-color: var(--color-primary, #1a73e8) !important;
-        color: var(--color-on-primary, #ffffff) !important;
+        background-color: var(--ms-composer-send-bg, var(--color-v3-button-container, light-dark(#fff, #323232))) !important;
+        border-color: var(--ms-composer-send-border, var(--color-v3-outline, light-dark(rgba(28, 28, 28, 0.17), #333))) !important;
+        color: var(--ms-composer-send-fg, var(--color-v3-text-on-button, var(--color-v3-text, light-dark(#1c1c1c, #fcfcfc)))) !important;
+      }
+
+      .prompt-box-container[${CAN_SEND_ATTR}="true"] ms-run-button button[aria-disabled="true"]:hover,
+      .prompt-box-container[${CAN_SEND_ATTR}="true"] ms-run-button button[aria-disabled="true"]:focus-visible {
+        background-color: var(--ms-composer-send-bg-hover, var(--color-v3-button-container-high, light-dark(#eaeaea, #424242))) !important;
+      }
+
+      .prompt-box-container[${CAN_SEND_ATTR}="true"] ms-run-button button[aria-disabled="true"]:active {
+        background-color: var(--ms-composer-send-bg-active, var(--ms-composer-send-bg, var(--color-v3-button-container-accent, light-dark(#dbeafe, #393f51)))) !important;
+      }
+
+      ms-run-button.${RUN_HOST_HIDDEN_CLASS} {
+        display: none !important;
+      }
+
+      .ase-run-override-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        height: 32px;
+        min-width: 0;
+        padding: 0 12px;
+        margin: 0;
+        border-radius: 12px;
+        border: 1px solid var(--ms-composer-send-border, var(--color-v3-outline, light-dark(rgba(28, 28, 28, 0.17), #333)));
+        background-color: var(--ms-composer-send-bg, var(--color-v3-button-container, light-dark(#fff, #323232)));
+        color: var(--ms-composer-send-fg, var(--color-v3-text-on-button, var(--color-v3-text, light-dark(#1c1c1c, #fcfcfc))));
+        font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        font-size: 14px;
+        font-weight: 500;
+        line-height: 20px;
+        cursor: pointer;
+        user-select: none;
+        box-sizing: border-box;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+      }
+
+      .ase-run-override-btn:not(.ase-run-override-btn--muted):hover,
+      .ase-run-override-btn:not(.ase-run-override-btn--muted):focus-visible {
+        background-color: var(--ms-composer-send-bg-hover, var(--color-v3-button-container-high, light-dark(#eaeaea, #424242)));
+      }
+
+      .ase-run-override-btn:not(.ase-run-override-btn--muted):active {
+        background-color: var(--ms-composer-send-bg-active, var(--ms-composer-send-bg, var(--color-v3-button-container-accent, light-dark(#dbeafe, #393f51))));
+      }
+
+      .ase-run-override-btn--muted {
+        border-color: var(--color-v3-outline-var, light-dark(rgba(28, 28, 28, 0.06), #262626));
+        color: var(--color-v3-text-var, light-dark(rgba(28, 28, 28, 0.56), #8c8c8c));
+        cursor: not-allowed;
+      }
+
+      .ase-run-key-icon {
+        font-size: 15px !important;
+        line-height: 15px !important;
+        width: 15px;
+        height: 15px;
+      }
+
+      .ase-run-key-text {
+        font-size: 12px;
+        line-height: 1;
+        opacity: 0.85;
+      }
+
+      .ase-run-spinner {
+        font-size: 16px !important;
+        line-height: 16px !important;
+        width: 16px;
+        height: 16px;
+        animation: ase-run-spin 1s linear infinite;
+      }
+
+      @keyframes ase-run-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
       }
     `;
     document.head.appendChild(style);
@@ -312,16 +534,21 @@ export class ComposerBridge {
 
   private setupObservers(): void {
     this.domObserver = new MutationObserver(() => {
-      const currentUrl = window.location.href;
-      if (currentUrl !== this.lastUrl) {
-        this.lastUrl = currentUrl;
-        // Clear pending queue on explicit navigation to a different chat
-        if (this.queuedMessages.length > 0) {
-          this.queuedMessages = [];
+      if (this.observerThrottleTimer) return;
+      this.observerThrottleTimer = setTimeout(() => {
+        this.observerThrottleTimer = null;
+        const currentUrl = window.location.href;
+        if (currentUrl !== this.lastUrl) {
+          this.lastUrl = currentUrl;
+          // Clear pending queue on explicit navigation to a different chat
+          if (this.queuedMessages.length > 0) {
+            this.queuedMessages = [];
+          }
+          this.savedDraft = '';
         }
-        this.savedDraft = '';
-      }
-      this.mountIfPossible();
+        this.mountIfPossible();
+        this.syncRunButtonPresentation();
+      }, 100);
     });
 
     this.domObserver.observe(document.body, {
@@ -332,7 +559,8 @@ export class ComposerBridge {
     // Periodic safety check for Angular SPA view replacements
     this.ensureInterval = setInterval(() => {
       this.mountIfPossible();
-    }, 1000);
+      this.syncRunButtonPresentation();
+    }, 500);
   }
 
   private setupGlobalInterceptors(): void {
@@ -505,12 +733,17 @@ export class ComposerBridge {
 
   private syncCanSendAttr(ta: HTMLTextAreaElement): void {
     const promptBox = ta.closest('.prompt-box-container');
-    if (!promptBox) return;
-    if (ta.value.trim().length > 0) {
-      promptBox.setAttribute(CAN_SEND_ATTR, 'true');
-    } else {
-      promptBox.removeAttribute(CAN_SEND_ATTR);
+    if (promptBox) {
+      const hasText = ta.value.trim().length > 0;
+      if (hasText) {
+        if (promptBox.getAttribute(CAN_SEND_ATTR) !== 'true') {
+          promptBox.setAttribute(CAN_SEND_ATTR, 'true');
+        }
+      } else if (promptBox.hasAttribute(CAN_SEND_ATTR)) {
+        promptBox.removeAttribute(CAN_SEND_ATTR);
+      }
     }
+    this.syncRunButtonPresentation();
   }
 
   public async handleUserSubmit(): Promise<void> {
@@ -520,13 +753,19 @@ export class ComposerBridge {
     const text = userTa.value.trim();
     if (!text) return;
 
-    // Clear user composer immediately so the user can keep typing their next message
-    userTa.value = '';
-    this.savedDraft = '';
-    this.syncUserTextareaHeight(userTa);
-    this.syncCanSendAttr(userTa);
+    const queuesOn = useUIStore.getState().messageQueuesEnabled;
 
     if (this.isBusy()) {
+      if (!queuesOn) {
+        // Message queues disabled: do not queue or clear the user's draft while busy
+        return;
+      }
+
+      userTa.value = '';
+      this.savedDraft = '';
+      this.syncUserTextareaHeight(userTa);
+      this.syncCanSendAttr(userTa);
+
       this.queuedMessages.push({
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         text,
@@ -536,6 +775,12 @@ export class ComposerBridge {
       logger.debug(`Queued user message while system busy (queue length: ${this.queuedMessages.length})`);
       return;
     }
+
+    // Clear user composer immediately so the user can keep typing their next message
+    userTa.value = '';
+    this.savedDraft = '';
+    this.syncUserTextareaHeight(userTa);
+    this.syncCanSendAttr(userTa);
 
     // Ensure MCP System Instructions are synced before first user message
     await systemInstructionsService.syncIfNeeded();
@@ -583,6 +828,7 @@ export class ComposerBridge {
     };
 
     this.isSending = true;
+    this.syncRunButtonPresentation();
     try {
       setNativeTextareaValue(nativeTa, text);
 
@@ -628,16 +874,17 @@ export class ComposerBridge {
       return false;
     } finally {
       this.isSending = false;
+      this.syncRunButtonPresentation();
     }
   }
 
   private renderBar(): void {
     if (!this.barShadow) return;
 
-    const showToolBanner = this.toolBanner.active;
-    const hasQueue = this.queuedMessages.length > 0;
+    const queuesOn = useUIStore.getState().messageQueuesEnabled;
+    const hasQueue = queuesOn && this.queuedMessages.length > 0;
 
-    if (!showToolBanner && !hasQueue) {
+    if (!hasQueue) {
       this.barShadow.innerHTML = '';
       return;
     }
@@ -646,7 +893,6 @@ export class ComposerBridge {
     const bg = dark ? '#25262a' : '#f4f6f9';
     const border = dark ? '#3c3f46' : '#dfe3ea';
     const textPrimary = dark ? '#e8eaed' : '#1f2328';
-    const textMuted = dark ? '#9aa0a6' : '#5f6368';
     const accent = dark ? '#8ab4f8' : '#1a73e8';
     const danger = dark ? '#f28b82' : '#d93025';
     const btnBg = dark ? '#32353b' : '#ffffff';
@@ -684,16 +930,6 @@ export class ComposerBridge {
         min-width: 0;
         flex: 1;
       }
-      .spinner {
-        width: 13px;
-        height: 13px;
-        border: 2px solid ${border};
-        border-top-color: ${accent};
-        border-radius: 50%;
-        flex-shrink: 0;
-        animation: mcp-spin 0.8s linear infinite;
-      }
-      @keyframes mcp-spin { to { transform: rotate(360deg); } }
       .badge {
         font-size: 10px;
         font-weight: 600;
@@ -711,9 +947,6 @@ export class ComposerBridge {
         white-space: nowrap;
         color: ${textPrimary};
         flex: 1;
-      }
-      .muted {
-        color: ${textMuted};
       }
       .actions {
         display: flex;
@@ -736,50 +969,6 @@ export class ComposerBridge {
       button:hover { background: ${btnHover}; }
       button.danger { color: ${danger}; }
     `;
-
-    if (showToolBanner) {
-      const row = document.createElement('div');
-      row.className = 'bar-row';
-
-      const left = document.createElement('div');
-      left.className = 'bar-left';
-
-      if (this.toolBanner.spinner !== false) {
-        const spinner = document.createElement('span');
-        spinner.className = 'spinner';
-        left.appendChild(spinner);
-      }
-
-      const label = document.createElement('span');
-      label.className = 'preview';
-      label.textContent = this.toolBanner.label;
-      left.appendChild(label);
-
-      row.appendChild(left);
-
-      if (this.toolBanner.onAction || this.toolBanner.onCancel) {
-        const actions = document.createElement('div');
-        actions.className = 'actions';
-        if (this.toolBanner.onAction && this.toolBanner.actionLabel) {
-          const actionBtn = document.createElement('button');
-          actionBtn.type = 'button';
-          actionBtn.textContent = this.toolBanner.actionLabel;
-          actionBtn.onclick = () => this.toolBanner.onAction?.();
-          actions.appendChild(actionBtn);
-        }
-        if (this.toolBanner.onCancel) {
-          const cancelBtn = document.createElement('button');
-          cancelBtn.type = 'button';
-          cancelBtn.className = 'danger';
-          cancelBtn.textContent = 'Cancel';
-          cancelBtn.onclick = () => this.toolBanner.onCancel?.();
-          actions.appendChild(cancelBtn);
-        }
-        row.appendChild(actions);
-      }
-
-      root.appendChild(row);
-    }
 
     for (const item of this.queuedMessages) {
       const row = document.createElement('div');

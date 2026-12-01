@@ -10,11 +10,10 @@
  */
 
 import { createLogger } from '@extension/shared/lib/logger';
-import { instructionsState } from '../components/sidebar/Instructions/InstructionManager';
 import { useUIStore } from '../stores/ui.store';
 import { useToolStore } from '../stores/tool.store';
-import { generateInstructionsCompact } from '../components/sidebar/Instructions/instructionGeneratorCompact';
-import { generateInstructionsJson } from '../components/sidebar/Instructions/instructionGeneratorJson';
+import { generateInstructionsCompact } from './instruction-generator-compact';
+import { generateInstructionsJson } from './instruction-generator-json';
 
 const logger = createLogger('SystemInstructionsService');
 
@@ -71,7 +70,6 @@ export class SystemInstructionsService {
   private syncChain: Promise<boolean> = Promise.resolve(true);
   private lastSyncedSignatureByUrl = new Map<string, string>();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  private unsubscribeInstructions: (() => void) | null = null;
   private unsubscribeUI: (() => void) | null = null;
   private unsubscribeTools: (() => void) | null = null;
   private urlPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -102,14 +100,9 @@ export class SystemInstructionsService {
   }
 
   /**
-   * Build the latest instructions string from global state or tool store
-   * (so syncing works even before the sidebar InstructionManager has mounted).
+   * Build the latest instructions string directly from the current tool & UI stores.
    */
   public getCurrentInstructions(): string {
-    if (instructionsState.instructions && !isPlaceholderNoTools(instructionsState.instructions)) {
-      return instructionsState.instructions;
-    }
-
     const toolState = useToolStore.getState();
     const uiState = useUIStore.getState();
     const enabledTools = toolState.availableTools
@@ -117,7 +110,7 @@ export class SystemInstructionsService {
       .map(t => ({
         name: t.name,
         description: t.description || '',
-        schema: typeof t.schema === 'string' ? t.schema : JSON.stringify(t.schema || {}),
+        schema: typeof t.schema === 'string' ? t.schema : JSON.stringify(t.schema || t.input_schema || {}),
       }));
 
     if (enabledTools.length === 0) {
@@ -125,15 +118,9 @@ export class SystemInstructionsService {
     }
 
     const prefs = uiState.preferences;
-    const generated =
-      prefs.promptMode === 'full'
-        ? generateInstructionsJson(enabledTools, prefs.customInstructions, prefs.customInstructionsEnabled)
-        : generateInstructionsCompact(enabledTools, prefs.customInstructions, prefs.customInstructionsEnabled);
-
-    if (generated && !isPlaceholderNoTools(generated)) {
-      instructionsState.setInstructions(generated);
-    }
-    return generated;
+    return prefs.promptMode === 'full'
+      ? generateInstructionsJson(enabledTools, prefs.customInstructions, prefs.customInstructionsEnabled)
+      : generateInstructionsCompact(enabledTools, prefs.customInstructions, prefs.customInstructionsEnabled);
   }
 
   public initialize(): void {
@@ -142,13 +129,12 @@ export class SystemInstructionsService {
     this.ensureHideStyleInjected();
     this.lastUrl = window.location.href;
 
-    this.unsubscribeInstructions = instructionsState.subscribe(() => {
-      this.scheduleAutoSync(700);
-    });
-
     this.unsubscribeUI = useUIStore.subscribe((state, prevState) => {
+      if (state.mcpEnabled !== prevState.mcpEnabled) {
+        this.scheduleAutoSync(250, true);
+        return;
+      }
       if (
-        state.mcpEnabled !== prevState.mcpEnabled ||
         state.preferences.promptMode !== prevState.preferences.promptMode ||
         state.preferences.customInstructions !== prevState.preferences.customInstructions ||
         state.preferences.customInstructionsEnabled !== prevState.preferences.customInstructionsEnabled
@@ -187,20 +173,18 @@ export class SystemInstructionsService {
       clearInterval(this.urlPollTimer);
       this.urlPollTimer = null;
     }
-    this.unsubscribeInstructions?.();
     this.unsubscribeUI?.();
     this.unsubscribeTools?.();
-    this.unsubscribeInstructions = null;
     this.unsubscribeUI = null;
     this.unsubscribeTools = null;
     this.isInitialized = false;
   }
 
-  public scheduleAutoSync(delayMs = 600): void {
+  public scheduleAutoSync(delayMs = 600, force = false): void {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
-      this.syncIfNeeded().catch(err => {
+      this.syncIfNeeded(force).catch(err => {
         logger.debug('Auto-sync skipped/failed:', err);
       });
     }, delayMs);

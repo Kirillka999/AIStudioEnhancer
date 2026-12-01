@@ -1,5 +1,3 @@
-// pages/content/src/components/sidebar/Instructions/instructionGeneratorCompact.ts
-
 /**
  * Token-efficient instruction generator (progressive discovery) formatted for
  * Google AI Studio's native System Instructions panel.

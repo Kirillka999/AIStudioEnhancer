@@ -9,6 +9,7 @@ import { useUIStore } from '../stores/ui.store';
 import { composerBridge } from '../services/composer-bridge';
 import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
 import { networkResponseStore } from '../services/network-response-store';
+import { runSettingsUiService } from '../components/runSettings';
 
 interface LogEntry {
   ts: string;
@@ -254,6 +255,7 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
         },
         ui: {
           mcpEnabled: ui.mcpEnabled,
+          messageQueuesEnabled: ui.messageQueuesEnabled,
           sidebar: ui.sidebar,
           preferences: ui.preferences,
         },
@@ -263,10 +265,12 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           status: activeAdapter?.status ?? null,
         },
         injectedHosts: {
-          sidebarHost: Boolean(document.querySelector('#mcp-sidebar-host, [id*="mcp-sidebar"]')),
+          runSettingsSection: Boolean(document.getElementById('aistudio-enhancer-run-settings')),
+          settingsModalOpen: Boolean(document.querySelector('#aistudio-enhancer-modal-root .ase-modal-backdrop')),
           composerBarHost: Boolean(document.getElementById('mcp-composer-bar-host')),
           userComposer: Boolean(composerBridge.getUserTextarea()),
-          mcpPopoverButton: Boolean(document.querySelector('.mcp-popover-container, #mcp-popover-container')),
+          legacySidebarHost: Boolean(document.querySelector('#mcp-sidebar-host, [id*="mcp-sidebar"]')),
+          legacyMcpPopover: Boolean(document.querySelector('.mcp-popover-container, #mcp-popover-container, #mcp-button-wrapper')),
           functionBlocks: document.querySelectorAll('.function-block').length,
           executeButtons: document.querySelectorAll('.execute-button').length,
           insertResultButtons: document.querySelectorAll('.insert-result-button').length,
@@ -312,6 +316,39 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
         isRunningTools: toolTurnOrchestrator.isRunningTools(),
         queuedMessages: composerBridge.getQueuedMessages(),
       };
+    }
+
+    case 'scroll-run-settings': {
+      const el = document.getElementById('aistudio-enhancer-run-settings');
+      if (!el) throw new Error('Run settings section not mounted');
+      el.scrollIntoView({ block: 'end' });
+      const rect = el.getBoundingClientRect();
+      return { rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) } };
+    }
+
+    case 'set-settings-modal': {
+      if (params.open) runSettingsUiService.openModal();
+      else runSettingsUiService.closeModal();
+      return { open: Boolean(params.open) };
+    }
+
+    case 'find-css': {
+      const needle = String(params.needle || 'backdrop-filter').toLowerCase();
+      const hits: string[] = [];
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          for (const rule of Array.from(sheet.cssRules || [])) {
+            const text = rule.cssText;
+            if (text.toLowerCase().includes(needle)) {
+              hits.push(text.slice(0, 300));
+              if (hits.length >= 25) return hits;
+            }
+          }
+        } catch {
+          // cross-origin stylesheet
+        }
+      }
+      return hits;
     }
 
     default:

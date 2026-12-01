@@ -1,5 +1,3 @@
-// pages/content/src/components/sidebar/Instructions/instructionGeneratorJson.ts
-
 /**
  * Full-schema instruction generator formatted for Google AI Studio's native
  * System Instructions panel.

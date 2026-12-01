@@ -6,7 +6,6 @@ export * from './plugin-types';
 export { pluginRegistry, initializePluginRegistry, cleanupPluginRegistry } from './plugin-registry';
 export { BaseAdapterPlugin } from './adapters/base.adapter';
 export { AIStudioAdapter } from './adapters/aistudio.adapter';
-export { SidebarPlugin } from './sidebar.plugin';
 export { createPluginContext } from './plugin-context';
 
 // Plugin cleanup function

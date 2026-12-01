@@ -18,6 +18,7 @@ export interface UIState {
   isLoading: boolean; // Global UI loading state
   theme: GlobalSettings['theme']; // Centralized theme management
   mcpEnabled: boolean; // Separate MCP toggle state that persists across page refreshes
+  messageQueuesEnabled: boolean; // Toggle for message queueing while generating or running tools
 
   // Actions
   toggleSidebar: (reason?: string) => void;
@@ -35,6 +36,7 @@ export interface UIState {
   setGlobalLoading: (loading: boolean) => void;
   setTheme: (theme: GlobalSettings['theme']) => void;
   setMCPEnabled: (enabled: boolean, reason?: string) => void; // Action to control MCP state
+  setMessageQueuesEnabled: (enabled: boolean) => void;
 }
 
 const initialSidebarState: SidebarState = {
@@ -63,7 +65,7 @@ export const initialUserPreferences: UserPreferences = {
   autoSubmitDelay: 2,   // Default delay in seconds
 };
 
-const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSidebar' | 'setSidebarVisibility' | 'updatePreferences' | 'addNotification' | 'addRemoteNotification' | 'removeNotification' | 'dismissNotification' | 'clearNotifications' | 'openModal' | 'closeModal' | 'setGlobalLoading' | 'setTheme' | 'setMCPEnabled'> = {
+const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSidebar' | 'setSidebarVisibility' | 'updatePreferences' | 'addNotification' | 'addRemoteNotification' | 'removeNotification' | 'dismissNotification' | 'clearNotifications' | 'openModal' | 'closeModal' | 'setGlobalLoading' | 'setTheme' | 'setMCPEnabled' | 'setMessageQueuesEnabled'> = {
   sidebar: initialSidebarState,
   preferences: initialUserPreferences,
   notifications: [],
@@ -71,6 +73,7 @@ const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSi
   isLoading: false,
   theme: initialUserPreferences.theme,
   mcpEnabled: true, // Default to enabled - user must explicitly disable MCP
+  messageQueuesEnabled: true, // Default to enabled - user can toggle off in Run settings
 };
 
 export const useUIStore = create<UIState>()(
@@ -261,17 +264,13 @@ export const useUIStore = create<UIState>()(
 
           logger.debug(`MCP toggle set to ${enabled}. Reason: ${reason || 'user action'}`);
 
-          // When disabling MCP, hide sidebar (but don't change visibility state when enabling)
-          // This allows sidebar visibility to be controlled independently when MCP is on
-          if (enabled !== previousState && !enabled) {
-            // MCP disabled - force hide sidebar
-            get().setSidebarVisibility(false, reason || 'mcp-toggle');
-          }
-          // Note: When enabling MCP, we DON'T automatically show sidebar
-          // The sidebar will check mcpEnabled and isVisible separately on initialization
-
           // Emit event for components that need to react to MCP state changes
           eventBus.emit('ui:mcp-toggle', { enabled, reason: reason || 'user action', previousState });
+        },
+
+        setMessageQueuesEnabled: (enabled: boolean) => {
+          set({ messageQueuesEnabled: enabled });
+          logger.debug(`Message queues toggle set to ${enabled}`);
         },
       }),
       {
@@ -288,6 +287,7 @@ export const useUIStore = create<UIState>()(
           preferences: state.preferences,
           theme: state.theme, // Persist theme
           mcpEnabled: state.mcpEnabled, // Persist MCP toggle state across page refreshes
+          messageQueuesEnabled: state.messageQueuesEnabled,
         }),
         // Deep-merge preferences so newly-added keys (e.g. promptMode, autoDiscovery)
         // fall back to their defaults for users whose persisted blob predates them.

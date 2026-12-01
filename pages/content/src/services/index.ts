@@ -9,6 +9,7 @@ import { systemInstructionsService } from './system-instructions.service';
 import { composerBridge } from './composer-bridge';
 import { toolTurnOrchestrator } from './tool-turn-orchestrator';
 import { networkResponseStore } from './network-response-store';
+import { runSettingsUiService } from '../components/runSettings';
 
 const logger = createLogger('Services Index');
 
@@ -22,9 +23,10 @@ export {
 } from './automation.service';
 
 export { SystemInstructionsService, systemInstructionsService } from './system-instructions.service';
-export { ComposerBridge, composerBridge, type QueuedUserMessage, type ToolRunBannerState } from './composer-bridge';
+export { ComposerBridge, composerBridge, type QueuedUserMessage } from './composer-bridge';
 export { ToolTurnOrchestrator, toolTurnOrchestrator } from './tool-turn-orchestrator';
 export { networkResponseStore } from './network-response-store';
+export { runSettingsUiService } from '../components/runSettings';
 
 export async function initializeAllServices(): Promise<void> {
   logger.debug('[Services] Initializing all application services...');
@@ -34,6 +36,7 @@ export async function initializeAllServices(): Promise<void> {
     composerBridge.initialize();
     systemInstructionsService.initialize();
     toolTurnOrchestrator.initialize();
+    runSettingsUiService.initialize();
 
     logger.debug('[Services] All services initialized successfully');
   } catch (error) {
@@ -46,6 +49,7 @@ export async function cleanupAllServices(): Promise<void> {
   logger.debug('[Services] Cleaning up all application services...');
 
   try {
+    runSettingsUiService.cleanup();
     toolTurnOrchestrator.cleanup();
     systemInstructionsService.cleanup();
     composerBridge.cleanup();
