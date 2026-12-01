@@ -399,41 +399,47 @@ export const renderFunctionResult = (block: HTMLElement, isProcessingRef: { curr
     block.setAttribute('data-block-id', blockId);
     
 
-    // Parse the function result content
-    let resultContent = '';
+    // Parse every function result in the message (a single combined message may carry several)
     try {
-      // Extract content between function_result tags
-      const resultMatch = content.match(/<function_result[^>]*>([\s\S]*?)<\/function_result>/);
-      if (resultMatch && resultMatch[1]) {
-        resultContent = resultMatch[1].trim();
-      }
+      const matches = Array.from(
+        content.matchAll(/<function_result([^>]*)>([\s\S]*?)<\/function_result>/g),
+      );
 
-      // Extract call_id if available
-      const callIdMatch = content.match(/call_id="([^"]*)"/);
-      const callId = callIdMatch ? callIdMatch[1] : '';
+      const entries =
+        matches.length > 0
+          ? matches.map(m => ({
+              callId: (m[1].match(/call_id="([^"]*)"/) || [])[1] || '',
+              body: (m[2] || '').trim(),
+            }))
+          : [{ callId: (content.match(/call_id="([^"]*)"/) || [])[1] || '', body: '' }];
 
-      // Create configuration for expandable block
-      const config: ExpandableConfig = {
-        blockId,
-        className: 'function-result-container',
-        headerText: 'Tool result',
-        expandTitle: 'Expand function result',
-        collapseTitle: 'Collapse function result',
-        callId,
-      };
+      const wrapper = document.createElement('div');
+      wrapper.className = 'mcp-function-results-group';
+      wrapper.style.display = 'flex';
+      wrapper.style.flexWrap = 'wrap';
+      wrapper.style.gap = '6px';
 
-      // Create content area and render content
-      const contentArea = createThemedContentArea('param-value function-result-content');
-      renderFunctionResultContent(resultContent, contentArea);
+      entries.forEach((entry, idx) => {
+        const itemId = entries.length > 1 ? `${blockId}-${idx}` : blockId;
+        const config: ExpandableConfig = {
+          blockId: itemId,
+          className: 'function-result-container',
+          headerText: 'Tool result',
+          expandTitle: 'Expand function result',
+          collapseTitle: 'Collapse function result',
+          callId: entry.callId,
+        };
 
-      // Create the complete expandable block
-      const resultContainer = createExpandableBlock(config, contentArea);
+        const contentArea = createThemedContentArea('param-value function-result-content');
+        renderFunctionResultContent(entry.body, contentArea);
 
-      // Replace the original block with our rendered version
-      replaceBlockContent(block, resultContainer);
+        const resultContainer = createExpandableBlock(config, contentArea);
+        wrapper.appendChild(resultContainer);
+        renderedFunctionResults.set(itemId, resultContainer);
+      });
 
-      // Store the rendered block for future reference
-      renderedFunctionResults.set(blockId, resultContainer);
+      // Replace the original block with our rendered version(s)
+      replaceBlockContent(block, entries.length > 1 ? wrapper : (wrapper.firstElementChild as HTMLElement));
 
       return true;
     } catch (e) {

@@ -6,6 +6,8 @@ import { useAdapterStore } from '../stores/adapter.store';
 import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
 import { useUIStore } from '../stores/ui.store';
+import { composerBridge } from '../services/composer-bridge';
+import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
 
 interface LogEntry {
   ts: string;
@@ -155,7 +157,15 @@ function buildTree(root: Element | ShadowRoot, maxDepth: number, maxChildren: nu
   return lines.join('\n');
 }
 
-function handleCommand(action: string, params: Record<string, unknown> = {}): unknown {
+function setNativeTextareaValue(el: HTMLTextAreaElement, value: string): void {
+  const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+  if (proto?.set) proto.set.call(el, value);
+  else el.value = value;
+  el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function handleCommand(action: string, params: Record<string, unknown> = {}): Promise<unknown> {
   switch (action) {
     case 'query': {
       const selector = String(params.selector || '*');
@@ -253,15 +263,50 @@ function handleCommand(action: string, params: Record<string, unknown> = {}): un
         },
         injectedHosts: {
           sidebarHost: Boolean(document.querySelector('#mcp-sidebar-host, [id*="mcp-sidebar"]')),
-          chipsHost: Boolean(document.getElementById('mcp-input-chips-host')),
+          composerBarHost: Boolean(document.getElementById('mcp-composer-bar-host')),
+          userComposer: Boolean(composerBridge.getUserTextarea()),
           mcpPopoverButton: Boolean(document.querySelector('.mcp-popover-container, #mcp-popover-container')),
           functionBlocks: document.querySelectorAll('.function-block').length,
+          executeButtons: document.querySelectorAll('.execute-button').length,
+          insertResultButtons: document.querySelectorAll('.insert-result-button').length,
+        },
+        composer: {
+          userDraft: composerBridge.getUserTextarea()?.value ?? '',
+          nativeValue: composerBridge.getNativeTextarea()?.value ?? '',
+          isModelGenerating: composerBridge.isModelGenerating(),
+          isRunningTools: toolTurnOrchestrator.isRunningTools(),
+          queuedMessages: composerBridge.getQueuedMessages(),
         },
       };
     }
 
     case 'logs': {
       return { count: logs.length, entries: logs };
+    }
+
+    // Dev-only: drive the isolated user composer (same path as a real user typing + Cmd+Enter)
+    case 'composer-draft': {
+      const ta = composerBridge.getUserTextarea();
+      if (!ta) throw new Error('Isolated user composer not mounted');
+      ta.value = String(params.text ?? '');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { userDraft: ta.value, nativeValue: composerBridge.getNativeTextarea()?.value ?? '' };
+    }
+
+    case 'composer-submit': {
+      const ta = composerBridge.getUserTextarea();
+      if (!ta) throw new Error('Isolated user composer not mounted');
+      if (params.text !== undefined) {
+        ta.value = String(params.text);
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await composerBridge.handleUserSubmit();
+      return {
+        userDraftAfter: ta.value,
+        isModelGenerating: composerBridge.isModelGenerating(),
+        isRunningTools: toolTurnOrchestrator.isRunningTools(),
+        queuedMessages: composerBridge.getQueuedMessages(),
+      };
     }
 
     default:
@@ -305,7 +350,7 @@ export function initDevDebugInspector(): void {
       return;
     }
 
-    ws.addEventListener('message', ev => {
+    ws.addEventListener('message', async ev => {
       let req: { id: string; action: string; params?: Record<string, unknown> };
       try {
         req = JSON.parse(String(ev.data));
@@ -313,7 +358,7 @@ export function initDevDebugInspector(): void {
         return;
       }
       try {
-        const result = handleCommand(String(req.action), req.params);
+        const result = await handleCommand(String(req.action), req.params);
         ws?.send(JSON.stringify({ id: req.id, ok: true, result }));
       } catch (err) {
         ws?.send(

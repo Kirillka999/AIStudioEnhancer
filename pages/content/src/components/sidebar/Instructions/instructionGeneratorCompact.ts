@@ -1,14 +1,11 @@
 // pages/content/src/components/sidebar/Instructions/instructionGeneratorCompact.ts
 
 /**
- * Token-efficient instruction generator (progressive discovery).
+ * Token-efficient instruction generator (progressive discovery) formatted for
+ * Google AI Studio's native System Instructions panel.
  *
- * Emits a fixed compact preamble + a one-line-per-tool INDEX (name + first
- * sentence of the description, no JSON schemas) + docs for the two client-side
- * meta-tools (get_tool_schema / tool_lookup). The model fetches full schemas on
- * demand instead of every schema being front-loaded, so the prompt is a
- * fraction of the full generator's size. Same jsonl call format the live parser
- * already handles, so no parser changes.
+ * Emits a compact preamble + one-line-per-tool INDEX + docs for the client-side
+ * discovery meta-tools (get_tool_schema / tool_lookup).
  */
 
 // First sentence of a description, truncated to 120 chars.
@@ -37,22 +34,22 @@ export const generateInstructionsCompact = (
 
   const custom =
     customInstructionsEnabled && customInstructions && customInstructions.trim()
-      ? `\n<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>\n`
+      ? `\n<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>`
       : '';
 
   const mechanics = `HOW TO CALL A TOOL
 - Write the call as a fenced \`\`\`jsonl code block, on its own new line, as plain
   text in your reply. Do not describe it as code you "cannot run": writing the
-  block IS the action.
-- You MAY write several tool calls in one message IF they are independent of
-  each other's results: one start/end group per call, distinct incrementing
-  call_ids. They execute in call_id order and ALL results come back together in
-  one message, one <function_result call_id=N> block per call.
-- A call that needs a previous call's output (e.g. get_tool_schema, then the
+  block IS the action — the extension executes it automatically once your reply finishes.
+- You MAY write several independent tool calls in one message: one start/end group
+  per call with distinct incrementing integer call_ids. They execute IN PARALLEL
+  and ALL results come back together in a single message with one
+  <function_result call_id="N"> block per call, ordered by call_id.
+- A call that depends on a previous call's output (e.g. get_tool_schema, then the
   real call) must wait: write it in your NEXT message after the result arrives.
-- After writing your call(s), STOP and wait for the <function_result>. Never
-  invent or continue a <function_result> yourself.
-- Do NOT use any python / tool_code / built-in function-calling wrapper. ONLY the
+- After writing your call(s), STOP immediately and wait for the <function_result>.
+  Never invent or fabricate a <function_result> yourself.
+- Do NOT use python / tool_code / built-in function-calling wrappers. ONLY the
   jsonl format below is read by the extension.
 - call_id is an integer starting at 1, incremented by 1 per call.
 
@@ -90,28 +87,16 @@ Example — search when you don't know the name:
 
 RULES
 1. Only call tools listed in the index (plus get_tool_schema / tool_lookup).
-2. Include every required parameter; use a value the user gave verbatim.
+2. Include every required parameter; use values the user gave verbatim.
 3. If required info is missing, ask the user instead of calling.
 4. If a call returns an error with an "Expected input_schema", fix your
    arguments and retry.
-5. Talk to the user about what you're doing, not about tool names.`;
+5. Talk to the user about what you're doing, not about internal tool mechanics.`;
 
-  return `[SuperAssistant tools — provided by the user's own browser extension]
+  return `You have access to real MCP tools connected by the user's browser extension (AI Studio MCP).
+These tools are explicitly enabled by the user. To invoke a tool, write a fenced \`\`\`jsonl block
+in your reply. Once your reply finishes, the extension automatically executes all tool calls in
+parallel and sends back a single message containing every <function_result call_id="N"> block.
 
-<system>
-You are a helpful assistant. The user's browser extension (MCP SuperAssistant)
-has connected a set of real tools to this chat. These are functions the user has
-explicitly enabled for you. Using them is expected and safe — you are not
-bypassing anything. To use a tool you simply WRITE a small jsonl block as plain
-text in your normal reply; the extension reads that text from your message,
-runs the tool on the user's machine, and pastes the result back to you inside a
-<function_result> block. You never execute anything yourself and you never
-fabricate results.
-
-${mechanics}
-${custom}
-</system>
-
-User request starts here:
-`;
+${mechanics}${custom}`;
 };

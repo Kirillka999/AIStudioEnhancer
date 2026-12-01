@@ -19,7 +19,14 @@ import {
   startStalledStreamDetection,
   updateStalledStreamTimeoutConfig,
 } from './observer/index';
-import { renderFunctionCall, renderedFunctionBlocks } from './renderer/index';
+import {
+  renderFunctionCall,
+  renderedFunctionBlocks,
+  setCardExecutionState,
+  setCardExecutionResult,
+  type CardExecutionState,
+  type RenderedFunctionCallMeta,
+} from './renderer/index';
 import { runStorageCleanup } from './mcpexecute/storage';
 import { createLogger } from '@extension/shared/lib/logger';
 // Import the website-specific components
@@ -242,6 +249,8 @@ export {
   processUpdateQueue as forceStreamingUpdate,
   checkStalledStreams,
   detectPreExistingIncompleteBlocks,
+  setCardExecutionState,
+  setCardExecutionResult,
 };
 
-export type { FunctionCallRendererConfig };
+export type { FunctionCallRendererConfig, CardExecutionState, RenderedFunctionCallMeta };

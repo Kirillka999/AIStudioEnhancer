@@ -1,30 +1,37 @@
 /**
  * Services Index
- * 
- * Centralized export point for all application services
+ *
+ * Centralized export & lifecycle point for all application services.
  */
 
 import { createLogger } from '@extension/shared/lib/logger';
+import { systemInstructionsService } from './system-instructions.service';
+import { composerBridge } from './composer-bridge';
+import { toolTurnOrchestrator } from './tool-turn-orchestrator';
+
 const logger = createLogger('Services Index');
 
-export { 
-  AutomationService, 
-  automationService, 
-  initializeAutomationService, 
+export {
+  AutomationService,
+  automationService,
+  initializeAutomationService,
   cleanupAutomationService,
   type AutomationState,
-  type ToolExecutionCompleteDetail
+  type ToolExecutionCompleteDetail,
 } from './automation.service';
 
-// Export initialization function for all services
+export { SystemInstructionsService, systemInstructionsService } from './system-instructions.service';
+export { ComposerBridge, composerBridge, type QueuedUserMessage, type ToolRunBannerState } from './composer-bridge';
+export { ToolTurnOrchestrator, toolTurnOrchestrator } from './tool-turn-orchestrator';
+
 export async function initializeAllServices(): Promise<void> {
   logger.debug('[Services] Initializing all application services...');
-  
+
   try {
-    // Initialize automation service
-    const { initializeAutomationService } = await import('./automation.service');
-    initializeAutomationService();
-    
+    composerBridge.initialize();
+    systemInstructionsService.initialize();
+    toolTurnOrchestrator.initialize();
+
     logger.debug('[Services] All services initialized successfully');
   } catch (error) {
     logger.error('[Services] Error initializing services:', error);
@@ -32,15 +39,14 @@ export async function initializeAllServices(): Promise<void> {
   }
 }
 
-// Export cleanup function for all services
 export async function cleanupAllServices(): Promise<void> {
   logger.debug('[Services] Cleaning up all application services...');
-  
+
   try {
-    // Cleanup automation service
-    const { cleanupAutomationService } = await import('./automation.service');
-    cleanupAutomationService();
-    
+    toolTurnOrchestrator.cleanup();
+    systemInstructionsService.cleanup();
+    composerBridge.cleanup();
+
     logger.debug('[Services] All services cleaned up successfully');
   } catch (error) {
     logger.error('[Services] Error cleaning up services:', error);

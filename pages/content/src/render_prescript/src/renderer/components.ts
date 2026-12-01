@@ -1173,346 +1173,8 @@ export const displayResult = (
       resultContent.appendChild(showAll);
     }
 
-    // Add result to panel
+    // Add result to panel (no manual Insert / Attach buttons — results are sent automatically in batch)
     resultsPanel.appendChild(resultContent);
-
-    // Create button container efficiently using DocumentFragment
-    const fragment = document.createDocumentFragment();
-    const buttonContainer = createOptimizedElement('div', {
-      className: 'function-buttons insert-button-container',
-      styles: {
-        display: 'flex',
-        justifyContent: 'flex-end',
-        marginTop: '10px',
-        marginBottom: '10px',
-      },
-    });
-
-    // Create optimized insert button
-    const insertButton = createOptimizedElement('button', {
-      className: 'insert-result-button',
-      innerHTML: `${ICONS.INSERT}<span>Insert</span>`,
-      styles: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: '6px',
-      },
-      attributes: {
-        'data-result-id': `result-${callId}-${Date.now()}`,
-      },
-    }) as HTMLButtonElement;
-
-    // Cache button text element
-    const insertButtonText = insertButton.querySelector('span')!;
-
-    // Optimized insert button click handler
-    insertButton.onclick = async () => {
-      const adapter = getCurrentAdapter();
-
-      if (!adapter) {
-        const setErrorState = () => {
-          insertButton.textContent = 'Failed (No Adapter)';
-          insertButton.classList.add('insert-error');
-          setTimeout(() => {
-            insertButton.innerHTML = `${ICONS.INSERT}<span>Insert</span>`;
-            insertButton.classList.remove('insert-error');
-          }, 2000);
-        };
-
-        setErrorState();
-        logger.error('No adapter available for text insertion.');
-        return;
-      }
-
-      // Check if adapter supports text insertion
-      if (!adapterSupportsCapability('text-insertion')) {
-        const setErrorState = () => {
-          insertButton.textContent = 'Not Supported';
-          insertButton.classList.add('insert-error');
-          setTimeout(() => {
-            insertButton.innerHTML = `${ICONS.INSERT}<span>Insert</span>`;
-            insertButton.classList.remove('insert-error');
-          }, 2000);
-        };
-
-        setErrorState();
-        logger.error('Current adapter does not support text insertion.');
-        return;
-      }
-
-      const wrapperText = `<function_result call_id="${callId}">\n${rawResultText}\n</function_result>`;
-
-      // Check result length and handle accordingly
-      if (rawResultText.length > MAX_INSERT_LENGTH && WEBSITE_NAME_FOR_MAX_INSERT_LENGTH_CHECK.includes(websiteName)) {
-        logger.debug(`Result length (${wrapperText.length}) exceeds ${MAX_INSERT_LENGTH}. Attaching as file.`);
-        await attachResultAsFile(
-          adapter,
-          functionName,
-          callId,
-          wrapperText,
-          insertButton,
-          insertButton.querySelector('span') as HTMLElement,
-          true,
-        );
-      } else {
-        // Try the new plugin system insertText method first
-        if (typeof adapter.insertText === 'function') {
-          try {
-            const success = await adapter.insertText(wrapperText);
-
-            if (success) {
-              // Optimized success state handling
-              insertButton.textContent = 'Inserted!';
-              insertButton.classList.add('insert-success');
-              insertButton.disabled = true;
-
-              setTimeout(() => {
-                insertButton.innerHTML = `${ICONS.INSERT}<span>Insert</span>`;
-                insertButton.classList.remove('insert-success');
-                insertButton.disabled = false;
-              }, 2000);
-
-              // Efficient event dispatch with requestAnimationFrame
-              scheduleWork(() => {
-                document.dispatchEvent(
-                  new CustomEvent('mcp:tool-execution-complete', {
-                    detail: {
-                      result: wrapperText,
-                      isFileAttachment: false,
-                      fileName: '',
-                      skipAutoInsertCheck: true,
-                    },
-                  }),
-                );
-              });
-            } else {
-              throw new Error('Adapter insertText method returned false');
-            }
-          } catch (error) {
-            logger.error('New adapter insertText method failed:', error);
-
-            // Fallback to legacy method if available
-            if (typeof adapter.insertTextIntoInput === 'function') {
-              logger.debug('Falling back to legacy insertTextIntoInput method');
-
-              // Efficient event dispatch with requestAnimationFrame
-              scheduleWork(() => {
-                document.dispatchEvent(
-                  new CustomEvent('mcp:tool-execution-complete', {
-                    detail: {
-                      result: wrapperText,
-                      isFileAttachment: false,
-                      fileName: '',
-                      skipAutoInsertCheck: true,
-                    },
-                  }),
-                );
-              });
-
-              // Optimized success state handling
-              insertButton.textContent = 'Inserted!';
-              insertButton.classList.add('insert-success');
-              insertButton.disabled = true;
-
-              setTimeout(() => {
-                insertButton.innerHTML = `${ICONS.INSERT}<span>Insert</span>`;
-                insertButton.classList.remove('insert-success');
-                insertButton.disabled = false;
-              }, 2000);
-            } else {
-              // Optimized error state
-              logger.error('No valid insert method found on adapter');
-              insertButton.textContent = 'Failed (No Insert Method)';
-              insertButton.classList.add('insert-error');
-
-              setTimeout(() => {
-                insertButton.innerHTML = `${ICONS.INSERT}<span>Insert</span>`;
-                insertButton.classList.remove('insert-error');
-              }, 2000);
-            }
-          }
-        } else if (typeof adapter.insertTextIntoInput === 'function') {
-          // Legacy method fallback
-          logger.debug('Using legacy insertTextIntoInput method');
-
-          // Efficient event dispatch with requestAnimationFrame
-          scheduleWork(() => {
-            document.dispatchEvent(
-              new CustomEvent('mcp:tool-execution-complete', {
-                detail: {
-                  result: wrapperText,
-                  isFileAttachment: false,
-                  fileName: '',
-                  skipAutoInsertCheck: true,
-                },
-              }),
-            );
-          });
-
-          // Optimized success state handling
-          insertButton.textContent = 'Inserted!';
-          insertButton.classList.add('insert-success');
-          insertButton.disabled = true;
-
-          setTimeout(() => {
-            insertButton.innerHTML = `${ICONS.INSERT}<span>Insert</span>`;
-            insertButton.classList.remove('insert-success');
-            insertButton.disabled = false;
-          }, 2000);
-        } else {
-          // Optimized error state
-          logger.error('Adapter has no insert method available');
-          insertButton.textContent = 'Failed (No Insert Method)';
-          insertButton.classList.add('insert-error');
-
-          setTimeout(() => {
-            insertButton.innerHTML = `${ICONS.INSERT}<span>Insert</span>`;
-            insertButton.classList.remove('insert-error');
-          }, 2000);
-        }
-      }
-    };
-
-    // Create attach button efficiently
-    const attachButton = createOptimizedElement('button', {
-      className: 'attach-file-button',
-      innerHTML: `${ICONS.ATTACH}<span>Attach File</span>`,
-      styles: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: '6px',
-      },
-      attributes: {
-        'data-result-id': `attach-${callId}-${Date.now()}`,
-      },
-    }) as HTMLButtonElement;
-
-    // Optimized attach button handler
-    attachButton.onclick = async () => {
-      const adapter = getCurrentAdapter();
-      await attachResultAsFile(
-        adapter,
-        functionName,
-        callId,
-        rawResultText,
-        attachButton,
-        null, // No longer need iconSpan parameter
-        true, // Set skipAutoInsertCheck to true to prevent AutomationService from auto-inserting the same file
-      );
-    };
-
-    // Efficiently build button container
-    buttonContainer.appendChild(insertButton);
-
-    // Only add attach button if supported
-    const adapter = getCurrentAdapter();
-    if (adapter && adapterSupportsCapability('file-attachment')) {
-      buttonContainer.appendChild(attachButton);
-    }
-
-    // Batch DOM update
-    fragment.appendChild(buttonContainer);
-    resultsPanel.parentNode?.insertBefore(fragment, resultsPanel.nextSibling);
-
-    // Handle auto-attachment for large results
-    if (
-      rawResultText.length > MAX_INSERT_LENGTH &&
-      adapter && adapterSupportsCapability('file-attachment') &&
-      WEBSITE_NAME_FOR_MAX_INSERT_LENGTH_CHECK.includes(websiteName)
-    ) {
-      logger.debug(`Auto-attaching file: Result length (${rawResultText.length}) exceeds ${MAX_INSERT_LENGTH}`);
-
-      // Create efficient fake button for auto-attachment
-      const fakeElements = {
-        button: createOptimizedElement('button', {
-          className: 'insert-result-button',
-          styles: { display: 'none' },
-        }) as HTMLButtonElement,
-      };
-
-      attachResultAsFile(adapter, functionName, callId, rawResultText, fakeElements.button, null, true) // Set to true to prevent double attachment
-        .then(async ({ success, message }) => {
-          if (success && message) {
-            logger.debug(`Auto-attached file successfully: ${message}`);
-
-            // Insert the auto-attachment confirmation text
-            if (typeof adapter.insertText === 'function') {
-              try {
-                await adapter.insertText(message);
-                logger.debug('Auto-attachment confirmation text inserted successfully');
-              } catch (insertError) {
-                logger.warn('Failed to insert auto-attachment confirmation text:', insertError);
-                // Fallback to legacy method if available
-                if (typeof adapter.insertTextIntoInput === 'function') {
-                  try {
-                    // Dispatch event for legacy insertion
-                    scheduleWork(() => {
-                      document.dispatchEvent(
-                        new CustomEvent('mcp:tool-execution-complete', {
-                          detail: {
-                            result: message,
-                            isFileAttachment: false,
-                            fileName: '',
-                            skipAutoInsertCheck: true,
-                          },
-                        }),
-                      );
-                    });
-                  } catch (legacyError) {
-                    logger.warn('Legacy insertion for auto-attachment also failed:', legacyError);
-                  }
-                }
-              }
-            } else if (typeof adapter.insertTextIntoInput === 'function') {
-              // Use legacy method directly
-              try {
-                scheduleWork(() => {
-                  document.dispatchEvent(
-                    new CustomEvent('mcp:tool-execution-complete', {
-                      detail: {
-                        result: message,
-                        isFileAttachment: false,
-                        fileName: '',
-                        skipAutoInsertCheck: true,
-                      },
-                    }),
-                  );
-                });
-              } catch (legacyError) {
-                logger.warn('Legacy insertion for auto-attachment failed:', legacyError);
-              }
-            }
-          } else {
-            logger.error('Failed to auto-attach file.');
-            // Fallback to manual attach button
-            setTimeout(() => attachButton.click(), 100);
-          }
-
-          // Cleanup fake elements
-          ElementPool.release(fakeElements.button);
-        })
-        .catch(err => {
-          logger.error('Error auto-attaching file:', err);
-          ElementPool.release(fakeElements.button);
-        });
-    } else {
-      // Dispatch event for normal-sized results
-      const wrappedResult = `<function_result call_id="${callId}">\n${rawResultText}\n</function_result>`;
-
-      // Dispatch event - delays are handled by automation service
-      scheduleWork(() => {
-        document.dispatchEvent(
-          new CustomEvent('mcp:tool-execution-complete', {
-            detail: {
-              result: wrappedResult,
-              skipAutoInsertCheck: false
-            },
-          }),
-        );
-      });
-    }
   } else {
     // Optimized error result handling
     const errorMessage = processErrorMessage(result);
@@ -1526,4 +1188,107 @@ export const displayResult = (
     resultsPanel.appendChild(makeSummaryHeader(false, errorMessage, errorMessage.length, inline));
     resultsPanel.appendChild(resultContent);
   }
+};
+
+export type CardExecutionState = 'idle' | 'waiting' | 'running' | 'success' | 'error';
+
+/**
+ * Ensure a read-only execution status badge exists in the function card header
+ * (replaces the old human-clickable Run button).
+ */
+export const ensureCardStatusBadge = (buttonContainer: HTMLDivElement): HTMLSpanElement => {
+  let badge = buttonContainer.querySelector<HTMLSpanElement>('.mcp-exec-status-badge');
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'mcp-exec-status-badge is-idle';
+    buttonContainer.appendChild(badge);
+  }
+  return badge;
+};
+
+/**
+ * Programmatically update the visual execution status of a rendered function card.
+ */
+export const setCardExecutionState = (
+  blockDiv: HTMLElement,
+  state: CardExecutionState,
+  detailText?: string,
+): void => {
+  blockDiv.classList.remove('exec-waiting', 'exec-running', 'exec-success', 'exec-error');
+  if (state !== 'idle') {
+    blockDiv.classList.add(`exec-${state}`);
+  }
+
+  let buttonContainer = blockDiv.querySelector<HTMLDivElement>('.function-buttons');
+  if (!buttonContainer) {
+    buttonContainer = document.createElement('div');
+    buttonContainer.className = 'function-buttons';
+    buttonContainer.onclick = e => e.stopPropagation();
+    const headerRight = blockDiv.querySelector('.function-name-right');
+    if (headerRight) headerRight.insertBefore(buttonContainer, headerRight.querySelector('.expand-button'));
+    else blockDiv.appendChild(buttonContainer);
+  }
+
+  const badge = ensureCardStatusBadge(buttonContainer);
+  badge.className = `mcp-exec-status-badge is-${state}`;
+
+  if (state === 'idle') {
+    badge.innerHTML = '';
+    return;
+  }
+
+  if (state === 'waiting') {
+    badge.innerHTML = `<span class="mcp-status-dot"></span><span>${detailText || 'Queued'}</span>`;
+  } else if (state === 'running') {
+    badge.innerHTML = `<span class="mcp-status-spinner">${ICONS.SPINNER}</span><span>${detailText || 'Running…'}</span>`;
+  } else if (state === 'success') {
+    badge.innerHTML = `<span class="mcp-status-dot"></span><span>${detailText || 'Done'}</span>`;
+  } else if (state === 'error') {
+    badge.innerHTML = `<span class="mcp-status-dot"></span><span>${detailText || 'Error'}</span>`;
+  }
+};
+
+/**
+ * Programmatically render a tool execution result (or error) into a function card's
+ * collapsible results panel and update its header status badge.
+ */
+export const setCardExecutionResult = (
+  blockDiv: HTMLElement,
+  success: boolean,
+  result: any,
+  durationMs?: number,
+): void => {
+  const callId = blockDiv.dataset.mcpCallId || '';
+  const functionName = blockDiv.dataset.mcpFunctionName || '';
+  const durLabel = typeof durationMs === 'number' ? formatDuration(durationMs) : '';
+  const statusLabel = success ? (durLabel ? `Done · ${durLabel}` : 'Done') : durLabel ? `Error · ${durLabel}` : 'Error';
+
+  setCardExecutionState(blockDiv, success ? 'success' : 'error', statusLabel);
+
+  let resultsPanel = blockDiv.querySelector<HTMLDivElement>(':scope > .function-results-panel');
+  if (!resultsPanel) {
+    resultsPanel = createOptimizedElement('div', {
+      className: 'function-results-panel collapsed',
+      styles: {
+        display: 'block',
+        overflow: 'hidden',
+      },
+      attributes: {
+        'data-call-id': callId,
+        'data-function-name': functionName,
+      },
+    }) as HTMLDivElement;
+    blockDiv.appendChild(resultsPanel);
+  } else {
+    resultsPanel.setAttribute('data-call-id', callId);
+    resultsPanel.setAttribute('data-function-name', functionName);
+    resultsPanel.style.display = 'block';
+  }
+
+  const loadingIndicator = createOptimizedElement('div', {
+    className: 'function-results-loading',
+    textContent: 'Running…',
+  }) as HTMLDivElement;
+
+  displayResult(resultsPanel, loadingIndicator, success, result, durationMs);
 };

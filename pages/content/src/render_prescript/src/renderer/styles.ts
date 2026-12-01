@@ -1377,18 +1377,23 @@ const baseStyles = `
   .function-block .language-tag,
   .function-block .function-name .call-id { display: none; }
 
+  ms-code-block .function-block {
+    width: auto;
+    margin: 12px 14px;
+  }
+
   .function-block .function-name {
-    padding: 8px 8px 8px 12px;
+    padding: 10px 12px 10px 14px;
     font-size: 14px;
     font-weight: 500;
-    gap: 8px;
+    gap: 10px;
     color: inherit !important;
     background: transparent !important;
     border: none !important;
     border-radius: 0 !important;
     transform: none !important;
     will-change: auto;
-    min-height: 40px;
+    min-height: 42px;
   }
   .function-block .function-name:hover { opacity: 1; background: var(--mcp-fill) !important; }
   .function-block.expanded .function-name { border-bottom: 1px solid var(--mcp-line) !important; }
@@ -1503,8 +1508,8 @@ const baseStyles = `
   .function-block .expandable-content {
     background: transparent !important;
     border: none !important;
-    padding-left: 12px !important;
-    padding-right: 12px !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
   }
   .function-block .param-name {
     margin: 10px 0 4px;
@@ -1542,8 +1547,8 @@ const baseStyles = `
   }
   .function-block .result-header {
     position: static;
-    padding: 6px 8px 6px 12px;
-    min-height: 36px;
+    padding: 8px 12px 8px 14px;
+    min-height: 38px;
     box-sizing: border-box;
     border: none;
     background: transparent !important;
@@ -1563,12 +1568,15 @@ const baseStyles = `
   .function-block .result-toggle { opacity: 0.55; padding: 4px; border-radius: 6px; }
   .function-block .result-toggle:hover { opacity: 1; }
   .function-block .function-result-success .result-pre {
-    margin: 0 12px 10px;
+    margin: 0 14px 12px;
     padding: 8px 10px;
     border-radius: 8px;
     background: var(--mcp-fill-strong);
     font-size: 12px;
     max-height: 260px;
+  }
+  .function-block .function-result-error {
+    margin: 0 14px 12px;
   }
   .function-block .function-results-loading { padding: 8px 12px; font-size: 12.5px; font-style: normal; opacity: 0.6; color: inherit; }
   .function-block .insert-button-container {
@@ -1627,6 +1635,70 @@ const baseStyles = `
   .function-block .system-message-content,
   .function-block .function-result-content { max-height: 320px; font-size: 12px !important; }
   .system-message-user-text { white-space: pre-wrap; word-break: break-word; }
+
+  /* Read-only automatic execution status badge (replaces manual Run button) */
+  .function-block .mcp-exec-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+    user-select: none;
+  }
+  .function-block .mcp-exec-status-badge.is-idle {
+    display: none;
+  }
+  .function-block .mcp-exec-status-badge.is-waiting {
+    background: rgba(128, 128, 128, 0.12);
+    color: inherit;
+    opacity: 0.75;
+  }
+  .function-block .mcp-exec-status-badge.is-running {
+    background: rgba(26, 115, 232, 0.14);
+    color: var(--light-primary);
+  }
+  .function-block.theme-dark .mcp-exec-status-badge.is-running {
+    background: rgba(138, 180, 248, 0.16);
+    color: var(--dark-primary);
+  }
+  .function-block .mcp-exec-status-badge.is-success {
+    background: rgba(52, 168, 83, 0.14);
+    color: var(--light-success);
+  }
+  .function-block.theme-dark .mcp-exec-status-badge.is-success {
+    background: rgba(52, 168, 83, 0.18);
+    color: #81c995;
+  }
+  .function-block .mcp-exec-status-badge.is-error {
+    background: rgba(234, 67, 53, 0.14);
+    color: var(--light-error);
+  }
+  .function-block.theme-dark .mcp-exec-status-badge.is-error {
+    background: rgba(242, 139, 130, 0.18);
+    color: var(--dark-error);
+  }
+  .function-block .mcp-exec-status-badge .mcp-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
+  }
+  .function-block .mcp-exec-status-badge .mcp-status-spinner {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+  }
+  .function-block .mcp-exec-status-badge .mcp-status-spinner svg {
+    width: 12px;
+    height: 12px;
+  }
 `;
 
 export const styles = baseStyles + (HOST_OVERRIDES[location.hostname] ?? '');

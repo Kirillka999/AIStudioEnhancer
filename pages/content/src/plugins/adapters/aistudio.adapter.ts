@@ -7,7 +7,7 @@ import type { AdapterCapability, PluginContext, ChipAnchors } from '../plugin-ty
 //   submitChatInput
 // } from '../../components/websites/aistudio/chatInputHandler';
 import { createLogger } from '@extension/shared/lib/logger';
-import { inputChips } from '../../services/input-chips';
+import { composerBridge } from '../../services/composer-bridge';
 
 /**
  * AI Studio Adapter for Google AI Studio (aistudio.google.com)
@@ -126,7 +126,6 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
     // Clean up UI integration
     this.cleanupUIIntegration();
     this.cleanupDOMObservers();
-    inputChips.teardown();
 
     // Remove injected adapter styles
     const styleElement = document.getElementById('mcp-aistudio-button-styles');
@@ -173,7 +172,6 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
     // Final cleanup
     this.cleanupUIIntegration();
     this.cleanupDOMObservers();
-    inputChips.teardown();
 
     // Reset all setup flags
     this.storeEventListenersSetup = false;
@@ -356,30 +354,21 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
    * Enhanced with better selector handling and event integration
    */
   async insertText(text: string, options?: { targetElement?: HTMLElement; source?: 'instructions' | 'tool-result' | 'capture' | 'tab-content' | 'unknown'; label?: string }): Promise<boolean> {
-    if (inputChips.tryCapture(this, text, options)) {
-      this.emitExecutionCompleted('insertText', { text }, { success: true, method: 'chip-capture' });
-      return true;
-    }
-
-    this.context.logger.debug(`Attempting to insert text into AI Studio chat input: ${text.substring(0, 50)}${text.length > 50 ? '...' : ''}`);
+    this.context.logger.debug(`Attempting to insert text into isolated AI Studio user composer: ${text.substring(0, 50)}${text.length > 50 ? '...' : ''}`);
 
     try {
-      // Use the proven chatInputHandler method
-      const success = insertTextToChatInput(text);
+      const success = composerBridge.insertIntoUserDraft(text) || insertTextToChatInput(text);
 
       if (success) {
-        // Emit success event to the new event system
         this.emitExecutionCompleted('insertText', { text }, {
           success: true,
-          method: 'chatInputHandler',
+          method: 'composerBridge',
           textLength: text.length
         });
-
-        this.context.logger.debug(`Text inserted successfully using chatInputHandler. Length: ${text.length}`);
         return true;
       } else {
-        this.context.logger.error('Failed to insert text using chatInputHandler');
-        this.emitExecutionFailed('insertText', 'chatInputHandler failed to insert text');
+        this.context.logger.error('Failed to insert text into AI Studio composer');
+        this.emitExecutionFailed('insertText', 'composerBridge failed to insert text');
         return false;
       }
     } catch (error) {
@@ -409,8 +398,6 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
    * Enhanced with multiple selector fallbacks and better error handling
    */
   async submitForm(options?: { formElement?: HTMLFormElement }): Promise<boolean> {
-    await inputChips.flushBeforeSubmit(this);
-
     this.context.logger.debug('Attempting to submit AI Studio chat input');
 
     try {

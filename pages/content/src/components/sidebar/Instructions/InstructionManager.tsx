@@ -8,6 +8,7 @@ import { useToolStore } from '../../../stores/tool.store';
 import { cn } from '@src/lib/utils';
 import { logMessage } from '@src/utils/helpers';
 import { createLogger } from '@extension/shared/lib/logger';
+import { systemInstructionsService } from '../../../services/system-instructions.service';
 
 // Create a global shared state for instructions
 
@@ -259,22 +260,24 @@ const InstructionManager: React.FC<InstructionManagerProps> = ({ adapter, tools 
     return unsubscribe;
   }, []); // Empty dependency array to avoid recreating subscription
 
-  const handleInsertInChat = useCallback(async () => {
+  const handleSyncToSystem = useCallback(async () => {
     if (!instructions) return;
 
     setIsInserting(true);
     setInsertSuccess(false);
     try {
-      logMessage('Inserting instructions into chat');
-      adapter.insertTextIntoInput(instructions);
-      setInsertSuccess(true);
-      setTimeout(() => setInsertSuccess(false), 2000);
+      logMessage('Syncing instructions to AI Studio System Instructions');
+      const ok = await systemInstructionsService.syncNow(instructions);
+      if (ok) {
+        setInsertSuccess(true);
+        setTimeout(() => setInsertSuccess(false), 2000);
+      }
     } catch (error) {
-      logger.error('Error inserting instructions:', error);
+      logger.error('Error syncing instructions to System Instructions:', error);
     } finally {
       setIsInserting(false);
     }
-  }, [adapter, instructions]);
+  }, [instructions]);
 
   const handleCopyToClipboard = useCallback(async () => {
     if (!instructions) return;
@@ -292,30 +295,6 @@ const InstructionManager: React.FC<InstructionManagerProps> = ({ adapter, tools 
       setIsCopying(false);
     }
   }, [instructions]);
-
-  const handleAttachAsFile = useCallback(async () => {
-    if (!instructions || !adapter.supportsFileUpload()) return;
-
-    setIsAttaching(true);
-    setAttachSuccess(false);
-    try {
-      const isPerplexity = adapter.name === 'Perplexity';
-      const isGemini = adapter.name === 'Gemini';
-      const fileType = isPerplexity || isGemini ? 'text/plain' : 'text/markdown';
-      const fileExtension = isPerplexity || isGemini ? '.txt' : '.md';
-      const fileName = `instructions${fileExtension}`;
-
-      logMessage(`Attaching instructions as ${fileName}`);
-      const file = new File([instructions], fileName, { type: fileType });
-      await adapter.attachFile(file);
-      setAttachSuccess(true);
-      setTimeout(() => setAttachSuccess(false), 2000);
-    } catch (error) {
-      logger.error('Error attaching instructions as file:', error);
-    } finally {
-      setIsAttaching(false);
-    }
-  }, [adapter, instructions]);
 
   const handleSave = useCallback(() => {
     setIsEditing(false);
@@ -427,29 +406,21 @@ const InstructionManager: React.FC<InstructionManagerProps> = ({ adapter, tools 
               </>
             ) : (
               <>
-                <ActionButton onClick={() => setIsEditing(true)} color="blue" label="Edit" />
-                {/* <ActionButton 
-                  onClick={handleCopyToClipboard} 
-                  loading={isCopying}
-                  success={copySuccess}
-                  color="amber" 
-                  label="Copy" 
-                />
-                <ActionButton 
-                  onClick={handleInsertInChat} 
+                <ActionButton
+                  onClick={handleSyncToSystem}
                   loading={isInserting}
                   success={insertSuccess}
-                  color="green" 
-                  label="Insert" 
+                  color="green"
+                  label="Sync System"
                 />
-                <ActionButton 
-                  onClick={handleAttachAsFile} 
-                  loading={isAttaching}
-                  success={attachSuccess}
-                  disabled={!adapter.supportsFileUpload()} 
-                  color="purple" 
-                  label="Attach" 
-                /> */}
+                <ActionButton
+                  onClick={handleCopyToClipboard}
+                  loading={isCopying}
+                  success={copySuccess}
+                  color="amber"
+                  label="Copy"
+                />
+                <ActionButton onClick={() => setIsEditing(true)} color="blue" label="Edit" />
               </>
             )}
           </div>

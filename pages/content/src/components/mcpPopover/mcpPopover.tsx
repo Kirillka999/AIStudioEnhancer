@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import { useCurrentAdapter, useUserPreferences, useMCPState } from '../../hooks';
 import PopoverPortal from './PopoverPortal';
 import { instructionsState } from '../sidebar/Instructions/InstructionManager';
-import { AutomationService } from '../../services/automation.service';
+import { systemInstructionsService } from '../../services/system-instructions.service';
+import { useUIStore } from '../../stores/ui.store';
 import { createLogger } from '@extension/shared/lib/logger';
 
 
@@ -742,8 +743,7 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
   // Instructions come directly from the global state (managed by Instructions panel in sidebar)
   const [instructions, setInstructions] = useState(instructionsState.instructions || '');
   const [copyStatus, setCopyStatus] = useState<'Copy' | 'Copied!' | 'Error'>('Copy');
-  const [insertStatus, setInsertStatus] = useState<'Insert' | 'Inserted!' | 'No Adapter' | 'No Content' | 'Failed'>('Insert');
-  const [attachStatus, setAttachStatus] = useState<'Attach' | 'Attached!' | 'No File' |'Not Supported'| 'Error'>('Attach');
+  const [syncStatus, setSyncStatus] = useState<'Sync to System' | 'Synced!' | 'No Tools' | 'Failed'>('Sync to System');
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const [isHoverOverlayVisible, setIsHoverOverlayVisible] = useState(false);
   const [hoverOverlayPosition, setHoverOverlayPosition] = useState({ x: 0, y: 0 });
@@ -843,59 +843,11 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     };
   }, []);
 
-  // Handlers for toggles
+  // Handlers for master MCP toggle
   const handleMCP = (checked: boolean) => {
     logger.debug(`MCP toggle changed to: ${checked}`);
-    
-    // Update the persistent MCP state in store (this will automatically control sidebar visibility)
     setMCPEnabled(checked, 'mcp-popover-user-toggle');
-    
-    // Also inform the legacy toggle state manager for compatibility
     toggleStateManager.setMCPEnabled(checked);
-    
-    // State will be updated automatically through the MCP state effect
-  };
-
-  const handleAutoInsert = (checked: boolean) => {
-    logger.debug(`Auto Insert toggle changed to: ${checked}`);
-    
-    // Update user preferences store
-    updatePreferences({ autoInsert: checked });
-    
-    // Also update legacy toggle state manager for compatibility
-    toggleStateManager.setAutoInsert(checked);
-    updateState();
-    
-    // Update automation state on window for render_prescript access
-    AutomationService.getInstance().updateAutomationStateOnWindow().catch(console.error);
-  };
-
-  const handleAutoSubmit = (checked: boolean) => {
-    logger.debug(`Auto Submit toggle changed to: ${checked}`);
-    
-    // Update user preferences store
-    updatePreferences({ autoSubmit: checked });
-    
-    // Also update legacy toggle state manager for compatibility
-    toggleStateManager.setAutoSubmit(checked);
-    updateState();
-    
-    // Update automation state on window for render_prescript access
-    AutomationService.getInstance().updateAutomationStateOnWindow().catch(console.error);
-  };
-
-  const handleAutoExecute = (checked: boolean) => {
-    logger.debug(`Auto Execute toggle changed to: ${checked}`);
-    
-    // Update user preferences store
-    updatePreferences({ autoExecute: checked });
-    
-    // Also update legacy toggle state manager for compatibility
-    toggleStateManager.setAutoExecute(checked);
-    updateState();
-    
-    // Update automation state on window for render_prescript access
-    AutomationService.getInstance().updateAutomationStateOnWindow().catch(console.error);
   };
 
   // Action buttons
@@ -910,59 +862,22 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     }
   };
 
-
-  const handleInsert = async () => {
-    if (!instructions.trim()) {
-      setInsertStatus('No Content');
-      setTimeout(() => setInsertStatus('Insert'), 1200);
+  const handleSyncSystem = async () => {
+    if (!instructions.trim() || instructions.trim().startsWith('# No tools available')) {
+      setSyncStatus('No Tools');
+      setTimeout(() => setSyncStatus('Sync to System'), 1200);
       return;
     }
 
-    // Add more detailed debugging
-    logger.debug(`handleInsert called - isAdapterActive: ${isAdapterActive}, activePlugin: ${!!activePlugin}, insertText: ${!!insertText}`);
-    if (activePlugin) {
-      logger.debug(`Active plugin details:`, {
-        name: activePlugin.name,
-        capabilities: activePlugin.capabilities,
-        hasInsertText: !!activePlugin.insertText
-      });
+    try {
+      const ok = await systemInstructionsService.syncNow(instructions);
+      setSyncStatus(ok ? 'Synced!' : 'Failed');
+    } catch (error) {
+      logger.error('Error syncing instructions to System Instructions:', error);
+      setSyncStatus('Failed');
     }
-
-    // Try with a small delay first to allow state to propagate
-    if (!isAdapterActive || !activePlugin || !insertText) {
-      logger.debug(`Adapter not immediately ready, waiting 100ms and retrying...`);
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-
-    if (isAdapterActive && activePlugin && insertText) {
-      try {
-        logger.debug(`Attempting to insert text using ${activePlugin.name} adapter`);
-        const success = await insertText(instructions, { source: 'instructions' });
-        if (success) {
-          setInsertStatus('Inserted!');
-          logger.debug(`Text inserted successfully using ${activePlugin.name} adapter`);
-        } else {
-          setInsertStatus('Failed');
-          logger.warn(`Text insertion failed using ${activePlugin.name} adapter`);
-        }
-      } catch (error) {
-        logger.error(`Error inserting text:`, error);
-        setInsertStatus('Failed');
-      }
-    } else {
-      setInsertStatus('No Adapter');
-      logger.warn(`No active adapter available for text insertion. isAdapterActive: ${isAdapterActive}, activePlugin: ${!!activePlugin}, insertText: ${!!insertText}`);
-      if (activePlugin) {
-        logger.warn(`Active plugin details:`, {
-          name: activePlugin.name,
-          capabilities: activePlugin.capabilities,
-          hasInsertTextMethod: !!activePlugin.insertText
-        });
-      }
-    }
-    setTimeout(() => setInsertStatus('Insert'), 1200);
+    setTimeout(() => setSyncStatus('Sync to System'), 1400);
   };
-
 
   const handleToggleSidebar = async () => {
     logger.debug(`Toggle sidebar requested. Current state: ${isSidebarVisible}`);
@@ -980,82 +895,14 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
         }
       } else {
         logger.warn('[MCPPopover] activeSidebarManager not available, using fallback');
-        // Fallback: Use Zustand store directly
-        const { useUIStore } = await import('../../stores/ui.store');
         const store = useUIStore.getState();
         store.setSidebarVisibility(!isSidebarVisible, 'mcp-popover-toggle');
       }
 
-      // Update local state immediately for responsive UI
       setIsSidebarVisible(!isSidebarVisible);
     } catch (error) {
       logger.error('[MCPPopover] Error toggling sidebar:', error);
     }
-  };
-
-  const handleAttach = async () => {
-    // Add more detailed debugging
-    logger.debug(`handleAttach called - isAdapterActive: ${isAdapterActive}, activePlugin: ${!!activePlugin}, attachFile: ${!!attachFile}`);
-    if (activePlugin) {
-      logger.debug(`Active plugin details for attach:`, {
-        name: activePlugin.name,
-        capabilities: activePlugin.capabilities,
-        hasAttachFile: !!activePlugin.attachFile,
-        supportsFileAttachment: activePlugin.capabilities.includes('file-attachment')
-      });
-    }
-
-    if (!instructions.trim()) {
-      setAttachStatus('No File');
-      setTimeout(() => setAttachStatus('Attach'), 1200);
-      return;
-    }
-
-    // Try with a small delay first to allow state to propagate
-    if (!isAdapterActive || !activePlugin || !attachFile) {
-      logger.debug(`Adapter not immediately ready for attachment, waiting 100ms and retrying...`);
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-
-    if (isAdapterActive && activePlugin && attachFile) {
-      if (!activePlugin.capabilities.includes('file-attachment')) {
-      setAttachStatus('Not Supported');
-      logger.warn(`File attachment not supported by ${activePlugin.name} adapter`);
-      return;
-      }
-
-      const isPerplexity = activePlugin.name === 'Perplexity';
-      const isGemini = activePlugin.name === 'Gemini';
-      let fileType = isPerplexity || isGemini ? 'text/plain' : 'text/markdown';
-      const fileExtension = fileType === 'text/plain' ? '.txt' : '.md';
-      const fileName = `mcp_superassistant_instructions${fileExtension}`;
-      const file = new File([instructions], fileName, { type: fileType });
-      try {
-      logger.debug(`Attempting to attach file using ${activePlugin.name} adapter`);
-      const success = await attachFile(file);
-      if (success) {
-        setAttachStatus('Attached!');
-        logger.debug(`File attached successfully using ${activePlugin.name} adapter`);
-      } else {
-        setAttachStatus('Error');
-        logger.warn(`File attachment failed using ${activePlugin.name} adapter`);
-      }
-      } catch (error) {
-      logger.error(`Error attaching file:`, error);
-      setAttachStatus('Error');
-      }
-    } else {
-      setAttachStatus('No File');
-      logger.warn(`Cannot attach file. isAdapterActive: ${isAdapterActive}, activePlugin: ${!!activePlugin}, attachFile: ${!!attachFile}`);
-      if (activePlugin) {
-      logger.warn(`Active plugin details:`, {
-        name: activePlugin.name,
-        capabilities: activePlugin.capabilities,
-        hasAttachFileMethod: !!activePlugin.attachFile
-      });
-      }
-    }
-    setTimeout(() => setAttachStatus('Attach'), 1200);
   };
 
   // Update hover overlay position
@@ -1168,11 +1015,6 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     };
   }, []);
 
-  // Derived disabled states
-  const autoInsertDisabled = !state.mcpEnabled;
-  const autoSubmitDisabled = !state.mcpEnabled || !state.autoInsert;
-  const autoExecuteDisabled = !state.mcpEnabled;
-
   // Determine button styling based on adapter configuration
   const buttonClassName = adapterButtonConfig?.className
     ? `${adapterButtonConfig.className}${state.mcpEnabled && adapterButtonConfig.activeClassName ? ` ${adapterButtonConfig.activeClassName}` : ''}`
@@ -1248,25 +1090,14 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
         >
           <button
             className="mcp-hover-button"
-            onClick={handleInsert}
-            title="Insert instructions"
+            onClick={handleSyncSystem}
+            title="Sync instructions to System Instructions"
             type="button"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
               <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
             </svg>
-            Insert
-          </button>
-          <button
-            className="mcp-hover-button"
-            onClick={handleAttach}
-            title="Attach instructions as file"
-            type="button"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
-              <path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/>
-            </svg>
-            Attach
+            Sync System
           </button>
           <button
             className="mcp-hover-button"
@@ -1327,40 +1158,29 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
             }}>
             ✕
           </button>
-          {/* Toggles column */}
+          {/* Master toggle column */}
           <div
             style={{
               display: 'flex',
               flexDirection: 'column',
-              width: 160,
-              padding: '20px 12px',
+              width: 175,
+              padding: '20px 14px',
               gap: 12,
               borderRight: `1px solid ${theme.dividerColor}`,
               background: theme.mainBackground,
               boxSizing: 'border-box',
             }}>
             <ToggleItem id="mcp-toggle" label="MCP" checked={state.mcpEnabled} disabled={false} onChange={handleMCP} />
-            <ToggleItem
-              id="auto-insert-toggle"
-              label="Auto Insert"
-              checked={state.autoInsert}
-              disabled={autoInsertDisabled}
-              onChange={handleAutoInsert}
-            />
-            <ToggleItem
-              id="auto-submit-toggle"
-              label="Auto Submit"
-              checked={state.autoSubmit}
-              disabled={autoSubmitDisabled}
-              onChange={handleAutoSubmit}
-            />
-            <ToggleItem
-              id="auto-execute-toggle"
-              label="Auto Execute"
-              checked={state.autoExecute}
-              disabled={autoExecuteDisabled}
-              onChange={handleAutoExecute}
-            />
+            <div
+              style={{
+                fontSize: 12,
+                lineHeight: 1.45,
+                color: theme.secondaryText,
+                padding: '4px 6px',
+              }}>
+              Tools execute automatically in parallel when Gemini finishes responding, and results are sent back in one
+              message. Instructions sync to System Instructions.
+            </div>
           </div>
           {/* Instruction panel column */}
           <div
@@ -1458,30 +1278,11 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
                   cursor: 'pointer',
                   color: theme.primaryText,
                 }}
-                onClick={handleInsert}
+                onClick={handleSyncSystem}
                 onMouseEnter={e => (e.currentTarget.style.background = theme.buttonBackground)}
                 onMouseLeave={e => (e.currentTarget.style.background = theme.secondaryBackground)}
                 type="button">
-                {insertStatus}
-              </button>
-              <button
-                className="mcp-instruction-btn"
-                style={{
-                  flex: 1,
-                  padding: '12px 0',
-                  fontSize: 14,
-                  fontWeight: 500,
-                  borderRadius: 8,
-                  border: `1px solid ${theme.borderColor}`,
-                  background: theme.secondaryBackground,
-                  cursor: 'pointer',
-                  color: theme.primaryText,
-                }}
-                onClick={handleAttach}
-                onMouseEnter={e => (e.currentTarget.style.background = theme.buttonBackground)}
-                onMouseLeave={e => (e.currentTarget.style.background = theme.secondaryBackground)}
-                type="button">
-                {attachStatus}
+                {syncStatus}
               </button>
             </div>
           </div>

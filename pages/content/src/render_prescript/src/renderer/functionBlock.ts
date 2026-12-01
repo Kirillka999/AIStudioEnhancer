@@ -3,7 +3,7 @@ import { containsFunctionCalls, extractLanguageTag } from '../parser/index';
 import { safelySetContent } from '../utils/index';
 import {
   addRawXmlToggle,
-  addExecuteButton,
+  ensureCardStatusBadge,
   extractFunctionParameters,
 } from './components';
 import { applyThemeClass } from '../utils/themeDetector';
@@ -44,6 +44,14 @@ const getBlockText = (block: HTMLElement): string => {
   return (lines.length > 1 ? Array.from(lines, l => l.textContent).join('\n') : text).trim();
 };
 
+export interface RenderedFunctionCallMeta {
+  functionName: string;
+  callId: string;
+  params: Record<string, any>;
+  contentSignature: string;
+  rawContent: string;
+}
+
 declare global {
   interface HTMLElement {
     _userHasScrolled?: boolean;
@@ -51,6 +59,7 @@ declare global {
     _scrollCleanup?: () => void;
     _scrollHandlersInitialized?: boolean;
     _mcpSource?: HTMLElement; // card -> the element it renders (orphan check in mutationObserver)
+    _mcpCallMeta?: RenderedFunctionCallMeta;
     value?: string; // For compatibility with input elements
   }
 }
@@ -1441,36 +1450,20 @@ const renderCard = (
       addRawXmlToggle(expandableContent ?? buttonContainer!, rawContent);
     }
 
-    if (!blockDiv.querySelector('.execute-button')) {
-      if (!completeParameters) completeParameters = extractJSONParameters(rawContent);
-      // Pass the SEGMENT string so the button parses its own name/callId/params.
-      addExecuteButton(buttonContainer!, rawContent);
-
-      const automationState = getAutomationState();
-      const autoExecuteEnabled = automationState.autoExecute;
-      const isMeta = functionName === 'get_tool_schema' || functionName === 'tool_lookup';
-      const autoDiscovery = (window as any).__mcpAutomationState?.autoDiscovery === true;
-      if (contentSignature && !executionTracker.isFunctionExecuted(callId, contentSignature, functionName)) {
-        if (isInUserMessage(block) || (autoExecuteEnabled !== true && !(isMeta && autoDiscovery))) {
-          return;
-        }
-        if (executionTracker.isBlockExecuted(cardId) === true) {
-          return;
-        }
-
-        executionTracker.markFunctionExecuted(callId, contentSignature, functionName);
-        executionTracker.markBlockExecuted(cardId);
-
-        const functionDetails = {
-          functionName,
-          callId,
-          contentSignature,
-          params: completeParameters || {},
-        };
-
-        AutoExecutionUtils.setupOptimizedAutoExecution(cardId, functionDetails);
-      }
+    if (!completeParameters) completeParameters = extractJSONParameters(rawContent);
+    if (!contentSignature && completeParameters) {
+      contentSignature = generateContentSignature(functionName, completeParameters);
     }
+    blockDiv.dataset.mcpFunctionName = functionName;
+    blockDiv.dataset.mcpCallId = callId;
+    blockDiv._mcpCallMeta = {
+      functionName,
+      callId,
+      params: completeParameters || {},
+      contentSignature: contentSignature || `${functionName}:${callId}`,
+      rawContent,
+    };
+    ensureCardStatusBadge(buttonContainer!);
   }
 };
 
@@ -1826,56 +1819,32 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
     elementQueryCache.set(blockDiv, { ...cachedElements, lastCacheTime: Date.now() });
   }
 
-  // Add buttons for complete functions
+  // Attach structured call metadata and read-only status badge (no Run button; executed by ToolTurnOrchestrator)
   if (functionInfo.isComplete) {
     if (!blockDiv.querySelector('.raw-toggle')) {
       addRawXmlToggle(expandableContent ?? buttonContainer!, rawContent);
     }
 
-    if (!blockDiv.querySelector('.execute-button')) {
-      if (!completeParameters) {
-        if (isJSONFormat) {
-          completeParameters = extractJSONParameters(rawContent);
-        } else {
-          completeParameters = extractFunctionParameters(rawContent);
-        }
-      }
-      addExecuteButton(buttonContainer!, rawContent);
-
-      // Setup auto-execution
-      const automationState = getAutomationState();
-      const autoExecuteEnabled = automationState.autoExecute;
-      // Discovery meta-tools auto-run even when auto-execute is off, provided auto-discovery
-      // is enabled. `autoDiscovery` is exposed on __mcpAutomationState by automation.service.ts;
-      // read it defensively so this compiles regardless of merge order. Meta names are a fixed contract.
-      const isMeta = functionName === 'get_tool_schema' || functionName === 'tool_lookup';
-      const autoDiscovery = (window as any).__mcpAutomationState?.autoDiscovery === true;
-      if (contentSignature && !executionTracker.isFunctionExecuted(callId, contentSignature, functionName)) {
-        if (isInUserMessage(block) || (autoExecuteEnabled !== true && !(isMeta && autoDiscovery))) {
-          logger.debug(`Auto-execution disabled by user settings for block ${blockId} (${functionName})`);
-          return true;
-        }
-
-        if (executionTracker.isBlockExecuted(blockId) === true) {
-          logger.debug(`Auto-execution skipped: Block ${blockId} (${functionName}) has already been processed`);
-          return true;
-        }
-
-        executionTracker.markFunctionExecuted(callId, contentSignature, functionName);
-        executionTracker.markBlockExecuted(blockId);
-
-        logger.debug(`Setting up auto-execution for block ${blockId} (${functionName})`);
-
-        const functionDetails = {
-          functionName,
-          callId,
-          contentSignature,
-          params: completeParameters || {},
-        };
-
-        AutoExecutionUtils.setupOptimizedAutoExecution(blockId, functionDetails);
+    if (!completeParameters) {
+      if (isJSONFormat) {
+        completeParameters = extractJSONParameters(rawContent);
+      } else {
+        completeParameters = extractFunctionParameters(rawContent);
       }
     }
+    if (!contentSignature && completeParameters) {
+      contentSignature = generateContentSignature(functionName, completeParameters);
+    }
+    blockDiv.dataset.mcpFunctionName = functionName;
+    blockDiv.dataset.mcpCallId = callId;
+    blockDiv._mcpCallMeta = {
+      functionName,
+      callId,
+      params: completeParameters || {},
+      contentSignature: contentSignature || `${functionName}:${callId}`,
+      rawContent,
+    };
+    ensureCardStatusBadge(buttonContainer!);
   }
 
   return true;

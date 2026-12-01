@@ -1,0 +1,484 @@
+/**
+ * ToolTurnOrchestrator
+ *
+ * Turn-based, fully automatic, parallel MCP tool execution engine for Google AI Studio.
+ *
+ * Lifecycle:
+ * 1. Snapshots pre-existing `ms-chat-turn` IDs on load and SPA navigation so historical
+ *    tool calls in loaded chats never re-execute.
+ * 2. Watches Google AI Studio's generation state (`composerBridge.isModelGenerating()`).
+ * 3. When generation transitions from active -> idle and the latest non-thought Model
+ *    turn finishes rendering:
+ *    - Collects every completed `.function-block` card inside that turn (ignoring
+ *      `.thought-activity-host` thought blocks and user turns).
+ *    - If there are NO tool calls, flushes any queued user message via `composerBridge`.
+ *    - If there ARE tool calls (and MCP is enabled):
+ *      - Sorts them by numeric `call_id` ascending.
+ *      - Executes ALL of them IN PARALLEL via `Promise.allSettled` calling `mcpClient.callTool`.
+ *      - Updates each card's read-only status badge & collapsible results panel live.
+ *      - Combines every result (and any `ERROR: ...`) in `call_id` order into ONE single
+ *        `<function_result call_id="N">` message.
+ *      - Auto-sends the combined message via `composerBridge.sendSystemMessage(...)` without
+ *        ever touching the user's draft input.
+ */
+
+import { createLogger } from '@extension/shared/lib/logger';
+import { mcpClient } from '../core/mcp-client';
+import { useUIStore } from '../stores/ui.store';
+import { composerBridge } from './composer-bridge';
+import {
+  processFunctionCalls,
+  setCardExecutionState,
+  setCardExecutionResult,
+  type RenderedFunctionCallMeta,
+} from '../render_prescript/src/index';
+
+const logger = createLogger('ToolTurnOrchestrator');
+
+interface CollectedToolCall {
+  blockEl: HTMLElement;
+  meta: RenderedFunctionCallMeta;
+  domIndex: number;
+  numericCallId: number;
+}
+
+interface SettledToolCall {
+  callId: string;
+  functionName: string;
+  ok: boolean;
+  output: string;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function parseNumericCallId(callId: string, fallback: number): number {
+  const n = Number(callId);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function extractRawResultText(result: any): string {
+  if (typeof result === 'object' && result !== null) {
+    if (Array.isArray(result.content)) {
+      const textParts = result.content
+        .filter((item: any) => item && item.type === 'text' && typeof item.text === 'string')
+        .map((item: any) => item.text);
+      if (textParts.length > 0) {
+        return textParts.join('\n');
+      }
+    }
+    try {
+      return JSON.stringify(result, null, 2);
+    } catch {
+      return String(result);
+    }
+  }
+  return String(result ?? '');
+}
+
+function formatToolError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+  if (raw.includes('SERVER_UNAVAILABLE') || raw.includes('server unavailable')) {
+    return 'MCP server is unavailable. Please check the server connection.';
+  }
+  return raw;
+}
+
+export class ToolTurnOrchestrator {
+  private static instance: ToolTurnOrchestrator | null = null;
+
+  private isInitialized = false;
+  private processedTurnIds = new Set<string>();
+  private wasGenerating = false;
+  private isSettlingTurn = false;
+  private awaitingGenerationUntil = 0;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private domObserver: MutationObserver | null = null;
+  private lastUrl = '';
+
+  private activeBatch: {
+    turnId: string;
+    cancelled: boolean;
+  } | null = null;
+
+  private promptSubmittedHandler: (() => void) | null = null;
+
+  static getInstance(): ToolTurnOrchestrator {
+    if (!ToolTurnOrchestrator.instance) {
+      ToolTurnOrchestrator.instance = new ToolTurnOrchestrator();
+    }
+    return ToolTurnOrchestrator.instance;
+  }
+
+  /**
+   * True whenever tools are running OR we are in the settle/handoff window between
+   * model generation ending and tool execution starting (or right after sending tool results).
+   * Prevents any gap where a user submission could race ahead of tool execution.
+   */
+  public isRunningTools(): boolean {
+    return (
+      this.activeBatch !== null ||
+      this.isSettlingTurn ||
+      this.settleTimer !== null ||
+      Date.now() < this.awaitingGenerationUntil
+    );
+  }
+
+  public initialize(): void {
+    if (this.isInitialized) return;
+    this.isInitialized = true;
+    this.lastUrl = window.location.href;
+
+    composerBridge.setToolsRunningProvider(() => this.isRunningTools());
+
+    this.snapshotExistingTurns();
+
+    this.promptSubmittedHandler = () => {
+      // Mark that we expect an upcoming model generation
+      this.wasGenerating = true;
+      this.awaitingGenerationUntil = Date.now() + 2000;
+      if (this.settleTimer) {
+        clearTimeout(this.settleTimer);
+        this.settleTimer = null;
+      }
+    };
+    window.addEventListener('mcp:prompt-submitted', this.promptSubmittedHandler);
+
+    this.domObserver = new MutationObserver(() => {
+      this.checkGenerationState();
+    });
+    this.domObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-disabled', 'class'],
+    });
+
+    this.pollTimer = setInterval(() => {
+      const currentUrl = window.location.href;
+      if (currentUrl !== this.lastUrl) {
+        this.lastUrl = currentUrl;
+        this.handleNavigation();
+        return;
+      }
+      this.checkGenerationState();
+    }, 250);
+
+    logger.debug('ToolTurnOrchestrator initialized');
+  }
+
+  public cleanup(): void {
+    this.cancelActiveBatch();
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.domObserver?.disconnect();
+    this.domObserver = null;
+    if (this.promptSubmittedHandler) {
+      window.removeEventListener('mcp:prompt-submitted', this.promptSubmittedHandler);
+      this.promptSubmittedHandler = null;
+    }
+    this.isInitialized = false;
+  }
+
+  public cancelActiveBatch(): void {
+    if (!this.activeBatch) return;
+    logger.debug(`Cancelling active tool batch for turn ${this.activeBatch.turnId}`);
+    this.activeBatch.cancelled = true;
+    this.activeBatch = null;
+    composerBridge.setToolBanner({ active: false, label: '' });
+  }
+
+  private handleNavigation(): void {
+    logger.debug('Detected URL navigation — resetting orchestrator state and snapshotting turns');
+    this.cancelActiveBatch();
+    this.wasGenerating = false;
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+    this.processedTurnIds.clear();
+    this.snapshotExistingTurns();
+    // Re-snapshot shortly after Angular finishes hydrating a loaded chat
+    setTimeout(() => {
+      if (!this.wasGenerating) {
+        this.snapshotExistingTurns();
+      }
+    }, 1200);
+  }
+
+  private snapshotExistingTurns(): void {
+    const turns = document.querySelectorAll<HTMLElement>('ms-chat-turn');
+    turns.forEach((turn, idx) => {
+      const key = turn.id || `snapshot-${idx}`;
+      this.processedTurnIds.add(key);
+    });
+    logger.debug(`Snapshotted ${turns.length} pre-existing turns`);
+  }
+
+  private checkGenerationState(): void {
+    const generating = composerBridge.isModelGenerating();
+
+    if (generating) {
+      this.wasGenerating = true;
+      this.awaitingGenerationUntil = 0;
+      if (this.settleTimer) {
+        clearTimeout(this.settleTimer);
+        this.settleTimer = null;
+      }
+      return;
+    }
+
+    if (this.wasGenerating && !generating && !this.settleTimer && !this.isSettlingTurn) {
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = null;
+        if (composerBridge.isModelGenerating()) {
+          // Still generating — keep waiting
+          return;
+        }
+        this.wasGenerating = false;
+        void this.onModelTurnCompleted();
+      }, 380);
+    }
+  }
+
+  private getLatestNonThoughtTurn(): HTMLElement | null {
+    const turns = Array.from(document.querySelectorAll<HTMLElement>('ms-chat-turn')).filter(
+      t => !t.classList.contains('thought-activity-host'),
+    );
+    return turns.length > 0 ? turns[turns.length - 1] : null;
+  }
+
+  private isModelTurn(turn: HTMLElement): boolean {
+    return Boolean(turn.querySelector('[data-turn-role="Model"]'));
+  }
+
+  private async waitForTurnRenderSettle(turn: HTMLElement): Promise<void> {
+    // Force renderer to pick up any completed jsonl blocks immediately
+    try {
+      processFunctionCalls();
+    } catch (err) {
+      logger.debug('processFunctionCalls warning:', err);
+    }
+
+    const start = Date.now();
+    while (Date.now() - start < 1600) {
+      const stillLoading = turn.querySelector('.function-block.function-loading');
+      if (!stillLoading) break;
+      await sleep(80);
+      try {
+        processFunctionCalls();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  private collectToolCallsFromTurn(turn: HTMLElement): CollectedToolCall[] {
+    const blocks = Array.from(turn.querySelectorAll<HTMLElement>('.function-block')).filter(block => {
+      if (block.classList.contains('system-message-container')) return false;
+      if (block.classList.contains('function-result-container')) return false;
+      if (block.closest('[data-turn-role="User"]')) return false;
+      if (block.closest('.thought-activity-host')) return false;
+      return Boolean(block._mcpCallMeta && block._mcpCallMeta.functionName);
+    });
+
+    const collected: CollectedToolCall[] = blocks.map((blockEl, domIndex) => {
+      const meta = blockEl._mcpCallMeta!;
+      return {
+        blockEl,
+        meta,
+        domIndex,
+        numericCallId: parseNumericCallId(meta.callId, 100000 + domIndex),
+      };
+    });
+
+    collected.sort((a, b) => {
+      if (a.numericCallId !== b.numericCallId) return a.numericCallId - b.numericCallId;
+      return a.domIndex - b.domIndex;
+    });
+
+    return collected;
+  }
+
+  private async onModelTurnCompleted(): Promise<void> {
+    if (this.activeBatch || this.isSettlingTurn) {
+      logger.debug('Skipping turn completion check — already settling or running a tool batch');
+      return;
+    }
+
+    this.isSettlingTurn = true;
+    try {
+      const lastTurn = this.getLatestNonThoughtTurn();
+      if (!lastTurn || !this.isModelTurn(lastTurn)) {
+        logger.debug('Latest turn is not a non-thought Model turn; flushing user queue if idle');
+        this.isSettlingTurn = false;
+        await composerBridge.flushQueueIfIdle();
+        return;
+      }
+
+      const turnId = lastTurn.id || `turn-anon-${Date.now()}`;
+      if (this.processedTurnIds.has(turnId)) {
+        logger.debug(`Turn ${turnId} already processed; flushing user queue if idle`);
+        this.isSettlingTurn = false;
+        await composerBridge.flushQueueIfIdle();
+        return;
+      }
+
+      await this.waitForTurnRenderSettle(lastTurn);
+
+      // Re-check if user stopped or started a new generation while settling
+      if (composerBridge.isModelGenerating()) {
+        this.isSettlingTurn = false;
+        return;
+      }
+
+      const calls = this.collectToolCallsFromTurn(lastTurn);
+      this.processedTurnIds.add(turnId);
+
+      const mcpEnabled = useUIStore.getState().mcpEnabled;
+      if (!mcpEnabled || calls.length === 0) {
+        logger.debug(
+          `Turn ${turnId} finished with ${calls.length} tool call(s) (mcpEnabled=${mcpEnabled}); flushing user queue`,
+        );
+        this.isSettlingTurn = false;
+        this.awaitingGenerationUntil = 0;
+        await composerBridge.flushQueueIfIdle();
+        return;
+      }
+
+      this.isSettlingTurn = false;
+      await this.executeTurnBatch(turnId, calls);
+    } finally {
+      this.isSettlingTurn = false;
+    }
+  }
+
+  private async executeTurnBatch(turnId: string, calls: CollectedToolCall[]): Promise<void> {
+    const batch = { turnId, cancelled: false };
+    this.activeBatch = batch;
+
+    const total = calls.length;
+    let completed = 0;
+
+    const updateBanner = () => {
+      if (batch.cancelled) return;
+      const label =
+        total === 1
+          ? `Running ${calls[0].meta.functionName}…`
+          : `Running ${total} tools in parallel (${completed}/${total} done)…`;
+      composerBridge.setToolBanner({
+        active: true,
+        label,
+        onCancel: () => {
+          this.cancelActiveBatch();
+          calls.forEach(c => {
+            if (c.blockEl.classList.contains('exec-running')) {
+              setCardExecutionResult(c.blockEl, false, 'Cancelled by user');
+            }
+          });
+        },
+      });
+    };
+
+    logger.debug(
+      `Executing ${total} tool call(s) in parallel for turn ${turnId}:`,
+      calls.map(c => `${c.meta.functionName}#${c.meta.callId}`),
+    );
+
+    calls.forEach(c => setCardExecutionState(c.blockEl, 'running'));
+    updateBanner();
+
+    if (!mcpClient || !mcpClient.isReady()) {
+      const errMsg = 'MCP client is not connected. Please connect to your MCP server.';
+      calls.forEach(c => setCardExecutionResult(c.blockEl, false, errMsg));
+      this.activeBatch = null;
+      composerBridge.setToolBanner({ active: false, label: '' });
+      return;
+    }
+
+    const settledPromises = calls.map(async (call): Promise<SettledToolCall> => {
+      const t0 = performance.now();
+      try {
+        const result = await mcpClient.callTool(call.meta.functionName, call.meta.params);
+        const durationMs = performance.now() - t0;
+        const rawText = extractRawResultText(result);
+        completed += 1;
+        if (!batch.cancelled) {
+          setCardExecutionResult(call.blockEl, true, result, durationMs);
+          updateBanner();
+        }
+        return {
+          callId: call.meta.callId,
+          functionName: call.meta.functionName,
+          ok: true,
+          output: rawText,
+        };
+      } catch (err) {
+        const durationMs = performance.now() - t0;
+        const errorMsg = formatToolError(err);
+        completed += 1;
+        if (!batch.cancelled) {
+          setCardExecutionResult(call.blockEl, false, errorMsg, durationMs);
+          updateBanner();
+        }
+        return {
+          callId: call.meta.callId,
+          functionName: call.meta.functionName,
+          ok: false,
+          output: `ERROR: ${errorMsg}`,
+        };
+      }
+    });
+
+    const settled = await Promise.allSettled(settledPromises);
+
+    if (batch.cancelled) {
+      logger.debug(`Tool batch for turn ${turnId} was cancelled — not sending results`);
+      return;
+    }
+
+    const orderedResults: SettledToolCall[] = settled.map((item, idx) => {
+      if (item.status === 'fulfilled') {
+        return item.value;
+      }
+      const fallbackCall = calls[idx];
+      return {
+        callId: fallbackCall.meta.callId,
+        functionName: fallbackCall.meta.functionName,
+        ok: false,
+        output: `ERROR: ${formatToolError(item.reason)}`,
+      };
+    });
+
+    const combinedMessage = orderedResults
+      .map(r => `<function_result call_id="${r.callId}">\n${r.output}\n</function_result>`)
+      .join('\n\n');
+
+    this.awaitingGenerationUntil = Date.now() + 2500;
+    this.activeBatch = null;
+    composerBridge.setToolBanner({
+      active: true,
+      label: total === 1 ? 'Sending tool result…' : `Sending ${total} tool results…`,
+    });
+
+    const sent = await composerBridge.sendSystemMessage(combinedMessage);
+    composerBridge.setToolBanner({ active: false, label: '' });
+
+    if (!sent) {
+      this.awaitingGenerationUntil = 0;
+      logger.error(`Failed to auto-send combined tool results for turn ${turnId}`);
+    } else {
+      logger.debug(`Auto-sent combined tool results (${orderedResults.length} call(s)) for turn ${turnId}`);
+    }
+  }
+}
+
+export const toolTurnOrchestrator = ToolTurnOrchestrator.getInstance();
