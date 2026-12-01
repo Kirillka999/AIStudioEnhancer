@@ -37,6 +37,9 @@ export interface QueuedUserMessage {
 export interface ToolRunBannerState {
   active: boolean;
   label: string;
+  spinner?: boolean;
+  actionLabel?: string;
+  onAction?: () => void;
   onCancel?: () => void;
 }
 
@@ -741,9 +744,11 @@ export class ComposerBridge {
       const left = document.createElement('div');
       left.className = 'bar-left';
 
-      const spinner = document.createElement('span');
-      spinner.className = 'spinner';
-      left.appendChild(spinner);
+      if (this.toolBanner.spinner !== false) {
+        const spinner = document.createElement('span');
+        spinner.className = 'spinner';
+        left.appendChild(spinner);
+      }
 
       const label = document.createElement('span');
       label.className = 'preview';
@@ -752,15 +757,24 @@ export class ComposerBridge {
 
       row.appendChild(left);
 
-      if (this.toolBanner.onCancel) {
+      if (this.toolBanner.onAction || this.toolBanner.onCancel) {
         const actions = document.createElement('div');
         actions.className = 'actions';
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'danger';
-        cancelBtn.textContent = 'Cancel';
-        cancelBtn.onclick = () => this.toolBanner.onCancel?.();
-        actions.appendChild(cancelBtn);
+        if (this.toolBanner.onAction && this.toolBanner.actionLabel) {
+          const actionBtn = document.createElement('button');
+          actionBtn.type = 'button';
+          actionBtn.textContent = this.toolBanner.actionLabel;
+          actionBtn.onclick = () => this.toolBanner.onAction?.();
+          actions.appendChild(actionBtn);
+        }
+        if (this.toolBanner.onCancel) {
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'danger';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.onclick = () => this.toolBanner.onCancel?.();
+          actions.appendChild(cancelBtn);
+        }
         row.appendChild(actions);
       }
 

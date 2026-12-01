@@ -45,6 +45,12 @@ const manifest = {
   content_scripts: [
     {
       matches: ['*://*.aistudio.google.com/*'],
+      js: ['response-tap.js'],
+      run_at: 'document_start',
+      world: 'MAIN',
+    },
+    {
+      matches: ['*://*.aistudio.google.com/*'],
       js: ['content/index.iife.js'],
       run_at: 'document_idle',
     },

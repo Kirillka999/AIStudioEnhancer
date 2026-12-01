@@ -8,6 +8,7 @@ import { createLogger } from '@extension/shared/lib/logger';
 import { systemInstructionsService } from './system-instructions.service';
 import { composerBridge } from './composer-bridge';
 import { toolTurnOrchestrator } from './tool-turn-orchestrator';
+import { networkResponseStore } from './network-response-store';
 
 const logger = createLogger('Services Index');
 
@@ -23,11 +24,13 @@ export {
 export { SystemInstructionsService, systemInstructionsService } from './system-instructions.service';
 export { ComposerBridge, composerBridge, type QueuedUserMessage, type ToolRunBannerState } from './composer-bridge';
 export { ToolTurnOrchestrator, toolTurnOrchestrator } from './tool-turn-orchestrator';
+export { networkResponseStore } from './network-response-store';
 
 export async function initializeAllServices(): Promise<void> {
   logger.debug('[Services] Initializing all application services...');
 
   try {
+    networkResponseStore.initialize();
     composerBridge.initialize();
     systemInstructionsService.initialize();
     toolTurnOrchestrator.initialize();
@@ -46,6 +49,7 @@ export async function cleanupAllServices(): Promise<void> {
     toolTurnOrchestrator.cleanup();
     systemInstructionsService.cleanup();
     composerBridge.cleanup();
+    networkResponseStore.cleanup();
 
     logger.debug('[Services] All services cleaned up successfully');
   } catch (error) {

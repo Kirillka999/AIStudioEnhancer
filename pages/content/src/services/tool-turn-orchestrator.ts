@@ -26,6 +26,7 @@ import { createLogger } from '@extension/shared/lib/logger';
 import { mcpClient } from '../core/mcp-client';
 import { useUIStore } from '../stores/ui.store';
 import { composerBridge } from './composer-bridge';
+import { networkResponseStore, type NetworkExtractedToolCall } from './network-response-store';
 import {
   processFunctionCalls,
   setCardExecutionState,
@@ -36,10 +37,18 @@ import {
 const logger = createLogger('ToolTurnOrchestrator');
 
 interface CollectedToolCall {
-  blockEl: HTMLElement;
+  blockEl: HTMLElement | null;
   meta: RenderedFunctionCallMeta;
   domIndex: number;
   numericCallId: number;
+}
+
+interface DeferredCardResult {
+  callId: string;
+  functionName: string;
+  ok: boolean;
+  rawResult: any;
+  durationMs: number;
 }
 
 interface SettledToolCall {
@@ -90,6 +99,8 @@ export class ToolTurnOrchestrator {
 
   private isInitialized = false;
   private processedTurnIds = new Set<string>();
+  private pendingVirtualizedTurnId: string | null = null;
+  private deferredCardResults = new Map<string, DeferredCardResult[]>();
   private wasGenerating = false;
   private isSettlingTurn = false;
   private awaitingGenerationUntil = 0;
@@ -199,6 +210,8 @@ export class ToolTurnOrchestrator {
   private handleNavigation(): void {
     logger.debug('Detected URL navigation — resetting orchestrator state and snapshotting turns');
     this.cancelActiveBatch();
+    this.pendingVirtualizedTurnId = null;
+    this.deferredCardResults.clear();
     this.wasGenerating = false;
     if (this.settleTimer) {
       clearTimeout(this.settleTimer);
@@ -226,14 +239,36 @@ export class ToolTurnOrchestrator {
   private checkGenerationState(): void {
     const generating = composerBridge.isModelGenerating();
 
+    if (this.deferredCardResults.size > 0) {
+      this.reconcileDeferredCardResults();
+    }
+
     if (generating) {
       this.wasGenerating = true;
       this.awaitingGenerationUntil = 0;
+      if (this.pendingVirtualizedTurnId) {
+        this.pendingVirtualizedTurnId = null;
+        composerBridge.setToolBanner({ active: false, label: '' });
+      }
       if (this.settleTimer) {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
       }
       return;
+    }
+
+    // If a completed model turn was off-screen (virtualized) when generation ended,
+    // pick it up automatically the moment its `.turn-content` mounts into the DOM.
+    if (this.pendingVirtualizedTurnId && !this.activeBatch && !this.isSettlingTurn) {
+      const pendingTurn =
+        document.getElementById(this.pendingVirtualizedTurnId) || this.getLatestNonThoughtTurn();
+      if (pendingTurn && this.isModelTurn(pendingTurn) && this.isTurnContentMounted(pendingTurn)) {
+        logger.debug(`Virtualized turn ${this.pendingVirtualizedTurnId} mounted — resuming completion check`);
+        this.pendingVirtualizedTurnId = null;
+        composerBridge.setToolBanner({ active: false, label: '' });
+        void this.onModelTurnCompleted();
+        return;
+      }
     }
 
     if (this.wasGenerating && !generating && !this.settleTimer && !this.isSettlingTurn) {
@@ -258,6 +293,19 @@ export class ToolTurnOrchestrator {
 
   private isModelTurn(turn: HTMLElement): boolean {
     return Boolean(turn.querySelector('[data-turn-role="Model"]'));
+  }
+
+  /**
+   * AI Studio virtualizes off-screen `<ms-chat-turn>` nodes by emptying `.turn-content`
+   * to `<!---->`. Returns false until Angular mounts the real response content into DOM.
+   */
+  private isTurnContentMounted(turn: HTMLElement): boolean {
+    const content = turn.querySelector('.turn-content');
+    if (!content) return false;
+    if (content.querySelector('ms-prompt-chunk, ms-code-block, .function-block, pre')) {
+      return true;
+    }
+    return content.children.length > 0 && (content.textContent || '').trim().length > 0;
   }
 
   private async waitForTurnRenderSettle(turn: HTMLElement): Promise<void> {
@@ -308,6 +356,65 @@ export class ToolTurnOrchestrator {
     return collected;
   }
 
+  private buildCallsFromNetwork(netCalls: NetworkExtractedToolCall[]): CollectedToolCall[] {
+    const collected: CollectedToolCall[] = netCalls.map((nc, idx) => ({
+      blockEl: null,
+      meta: {
+        functionName: nc.functionName,
+        callId: nc.callId,
+        params: nc.params,
+        contentSignature: `${nc.functionName}:${nc.callId}`,
+        rawContent: nc.rawSegment,
+      },
+      domIndex: idx,
+      numericCallId: parseNumericCallId(nc.callId, 100000 + idx),
+    }));
+
+    collected.sort((a, b) => {
+      if (a.numericCallId !== b.numericCallId) return a.numericCallId - b.numericCallId;
+      return a.domIndex - b.domIndex;
+    });
+
+    return collected;
+  }
+
+  /**
+   * When a turn ran in the background while virtualized off-screen, apply its
+   * saved status badges & results once the user scrolls down and the cards mount.
+   */
+  private reconcileDeferredCardResults(): void {
+    for (const [turnId, results] of Array.from(this.deferredCardResults.entries())) {
+      const turnEl = document.getElementById(turnId);
+      if (!turnEl || !this.isTurnContentMounted(turnEl)) continue;
+
+      try {
+        processFunctionCalls();
+      } catch {
+        /* ignore */
+      }
+
+      const blocks = Array.from(turnEl.querySelectorAll<HTMLElement>('.function-block')).filter(
+        b => !b.classList.contains('system-message-container') && !b.classList.contains('function-result-container'),
+      );
+      if (blocks.length === 0) continue;
+
+      let matched = 0;
+      for (const res of results) {
+        const card = blocks.find(
+          b => b.dataset.mcpFunctionName === res.functionName && b.dataset.mcpCallId === res.callId,
+        );
+        if (card) {
+          setCardExecutionResult(card, res.ok, res.rawResult, res.durationMs);
+          matched += 1;
+        }
+      }
+
+      if (matched > 0) {
+        this.deferredCardResults.delete(turnId);
+      }
+    }
+  }
+
   private async onModelTurnCompleted(): Promise<void> {
     if (this.activeBatch || this.isSettlingTurn) {
       logger.debug('Skipping turn completion check — already settling or running a tool batch');
@@ -329,6 +436,48 @@ export class ToolTurnOrchestrator {
         logger.debug(`Turn ${turnId} already processed; flushing user queue if idle`);
         this.isSettlingTurn = false;
         await composerBridge.flushQueueIfIdle();
+        return;
+      }
+
+      // If the user scrolled far up in a long chat, AI Studio's virtual scroll may leave
+      // the new model turn's `.turn-content` unmounted (`<!---->`).
+      if (!this.isTurnContentMounted(lastTurn)) {
+        const captured = networkResponseStore.getRecentCaptured(20000);
+        if (captured && captured.extractedText.length > 0) {
+          const mcpEnabled = useUIStore.getState().mcpEnabled;
+          this.processedTurnIds.add(turnId);
+          if (!mcpEnabled || captured.toolCalls.length === 0) {
+            logger.debug(
+              `Virtualized turn ${turnId} resolved via network tap with ${captured.toolCalls.length} tool call(s); flushing queue`,
+            );
+            this.isSettlingTurn = false;
+            this.awaitingGenerationUntil = 0;
+            await composerBridge.flushQueueIfIdle();
+            return;
+          }
+          logger.debug(
+            `Virtualized turn ${turnId} executing ${captured.toolCalls.length} tool call(s) in background via network tap`,
+          );
+          const netCalls = this.buildCallsFromNetwork(captured.toolCalls);
+          this.isSettlingTurn = false;
+          await this.executeTurnBatch(turnId, netCalls);
+          return;
+        }
+
+        // Fallback if network tap had no payload: defer until user scrolls down (never drop the turn!)
+        logger.debug(`Turn ${turnId} content is currently virtualized (off-screen); deferring until mounted`);
+        this.pendingVirtualizedTurnId = turnId;
+        this.awaitingGenerationUntil = 0;
+        composerBridge.setToolBanner({
+          active: true,
+          spinner: false,
+          label: 'Model replied below (off-screen) — waiting to check for tool calls',
+          actionLabel: 'Jump to reply ↓',
+          onAction: () => {
+            lastTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+          },
+        });
+        this.isSettlingTurn = false;
         return;
       }
 
@@ -367,6 +516,7 @@ export class ToolTurnOrchestrator {
 
     const total = calls.length;
     let completed = 0;
+    const deferredForTurn: DeferredCardResult[] = [];
 
     const updateBanner = () => {
       if (batch.cancelled) return;
@@ -380,7 +530,7 @@ export class ToolTurnOrchestrator {
         onCancel: () => {
           this.cancelActiveBatch();
           calls.forEach(c => {
-            if (c.blockEl.classList.contains('exec-running')) {
+            if (c.blockEl && c.blockEl.classList.contains('exec-running')) {
               setCardExecutionResult(c.blockEl, false, 'Cancelled by user');
             }
           });
@@ -393,12 +543,16 @@ export class ToolTurnOrchestrator {
       calls.map(c => `${c.meta.functionName}#${c.meta.callId}`),
     );
 
-    calls.forEach(c => setCardExecutionState(c.blockEl, 'running'));
+    calls.forEach(c => {
+      if (c.blockEl) setCardExecutionState(c.blockEl, 'running');
+    });
     updateBanner();
 
     if (!mcpClient || !mcpClient.isReady()) {
       const errMsg = 'MCP client is not connected. Please connect to your MCP server.';
-      calls.forEach(c => setCardExecutionResult(c.blockEl, false, errMsg));
+      calls.forEach(c => {
+        if (c.blockEl) setCardExecutionResult(c.blockEl, false, errMsg);
+      });
       this.activeBatch = null;
       composerBridge.setToolBanner({ active: false, label: '' });
       return;
@@ -412,7 +566,17 @@ export class ToolTurnOrchestrator {
         const rawText = extractRawResultText(result);
         completed += 1;
         if (!batch.cancelled) {
-          setCardExecutionResult(call.blockEl, true, result, durationMs);
+          if (call.blockEl && document.contains(call.blockEl)) {
+            setCardExecutionResult(call.blockEl, true, result, durationMs);
+          } else {
+            deferredForTurn.push({
+              callId: call.meta.callId,
+              functionName: call.meta.functionName,
+              ok: true,
+              rawResult: result,
+              durationMs,
+            });
+          }
           updateBanner();
         }
         return {
@@ -426,7 +590,17 @@ export class ToolTurnOrchestrator {
         const errorMsg = formatToolError(err);
         completed += 1;
         if (!batch.cancelled) {
-          setCardExecutionResult(call.blockEl, false, errorMsg, durationMs);
+          if (call.blockEl && document.contains(call.blockEl)) {
+            setCardExecutionResult(call.blockEl, false, errorMsg, durationMs);
+          } else {
+            deferredForTurn.push({
+              callId: call.meta.callId,
+              functionName: call.meta.functionName,
+              ok: false,
+              rawResult: errorMsg,
+              durationMs,
+            });
+          }
           updateBanner();
         }
         return {
@@ -439,6 +613,11 @@ export class ToolTurnOrchestrator {
     });
 
     const settled = await Promise.allSettled(settledPromises);
+
+    if (deferredForTurn.length > 0) {
+      this.deferredCardResults.set(turnId, deferredForTurn);
+      this.reconcileDeferredCardResults();
+    }
 
     if (batch.cancelled) {
       logger.debug(`Tool batch for turn ${turnId} was cancelled — not sending results`);

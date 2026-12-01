@@ -8,6 +8,7 @@ import { useToolStore } from '../stores/tool.store';
 import { useUIStore } from '../stores/ui.store';
 import { composerBridge } from '../services/composer-bridge';
 import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
+import { networkResponseStore } from '../services/network-response-store';
 
 interface LogEntry {
   ts: string;
@@ -282,6 +283,10 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
 
     case 'logs': {
       return { count: logs.length, entries: logs };
+    }
+
+    case 'last-net-response': {
+      return networkResponseStore.getLastCaptured();
     }
 
     // Dev-only: drive the isolated user composer (same path as a real user typing + Cmd+Enter)
