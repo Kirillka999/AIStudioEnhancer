@@ -1,0 +1,42 @@
+name: Build Extension (Chrome & Firefox)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Type-check & Build Zips
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare workspace & type-check
+        run: |
+          pnpm turbo ready
+          pnpm type-check
+
+      - name: Build Chrome zip
+        run: pnpm zip
+
+      - name: Build Firefox xpi
+        run: pnpm zip:firefox
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aistudio-mcp-extension-builds
+          path: dist-zip/*
