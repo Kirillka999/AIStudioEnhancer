@@ -62,8 +62,6 @@ const manifest = {
         'content/*.js',
         '*.css',
         'content/*.css',
-        '*.svg',
-        'mcp_logo.png',
         'icon-128.png',
         'icon-48.png',
         'icon-34.png',

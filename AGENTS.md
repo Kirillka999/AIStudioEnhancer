@@ -16,7 +16,7 @@ Guide for AI coding agents working on **AIStudioEnhancer** — a Manifest V3 bro
 ### Key Paths
 - `chrome-extension/manifest.ts` — MV3 manifest source (`*://*.aistudio.google.com/*`), including `response-tap.js` (`world: "MAIN"`, `run_at: "document_start"`). When `CLI_CEB_FIREFOX=true`, `packages/dev-utils/lib/manifest-parser/impl.ts` converts `background.service_worker` → `background.scripts` and `options_page` → `options_ui`.
 - `chrome-extension/public/response-tap.js` — Passive read-only `GenerateContent` response observer (cross-browser Firefox & Chrome MV3).
-- `chrome-extension/public/` — Official MCP logo master (`mcp_logo.png`, 640×640) and scaled icons (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`).
+- `chrome-extension/public/` — Extension logo icons (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`).
 - `chrome-extension/src/background/index.ts` — Background script managing MCP proxy connections (`sse`, `streamable-http`, `websocket`) and messaging with content scripts / options.
 - `chrome-extension/src/background/dev-debug-bridge.ts` — Dev-only WebSocket client (`ws://127.0.0.1:7082?role=background`).
 - `chrome-extension/src/mcpclient/` — MCP client & transport plugins (`SSEPlugin`, `StreamableHttpPlugin`, `WebSocketPlugin`).
@@ -164,7 +164,7 @@ node scripts/ff-debug.mjs raw '{"action":"query","params":{"selector":".mcp-aist
    UI labels (like `Stop` or `Close panel` / `Cerrar panel`) are localized. Detect model generation via `ms-run-button` containing Material symbol `progress_activity` or lacking `.run-button-label`, and close dialogs via `mat-dialog-container button[data-test-close-button], mat-dialog-container button[mat-dialog-close]`.
 7. **Composer focus & cursor isolation:**
    Angular click handlers on `.prompt-box-container` call `nativeTextarea.focus()` if click/mouse/input events bubble up. Keep event propagation stopped on `textarea[data-mcp-user-composer="true"]` (except file/image `paste`), redirect `focusin` from the hidden native textarea back to the user textarea, and **never** call `setSelectionRange` with a pre-await cursor snapshot after async delays.
-8. **Logo / icons in dark mode:**
-   The official MCP icon (`chrome-extension/public/mcp_logo.png` and scaled `icon-*.png`) is black on a transparent background. Always render it with `dark:invert` (Tailwind UI in `Sidebar.tsx` / `Options.tsx`) or CSS `mask-image` + `backgroundColor: currentColor` (`mcpPopover.tsx`) so it stays legible across light/dark themes and button states.
+8. **Logo / icons:**
+   The extension logo (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`) is a full-color gradient mark on a transparent background — render as-is without `dark:invert`.
 9. **Verification:**
    Always run `turbo type-check` after edits. When changing AI Studio selectors, composer logic, or UI, also verify live DOM/state via `node scripts/ff-debug.mjs` against the user's open AI Studio tab.
