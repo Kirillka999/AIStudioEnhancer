@@ -44,7 +44,7 @@ Guide for AI coding agents working on **AIStudioEnhancer** — a Manifest V3 bro
 - `pages/options/src/Options.tsx` — Settings page (MCP server URL & transport).
 - `packages/` — Workspace packages (`shared`, `storage`, `ui`, `hmr`, `env`, `dev-utils`, `vite-config`, `i18n`, `zipper`, etc.).
 - `scripts/dev-debug-server.mjs` & `scripts/ff-debug.mjs` — Local dev debug bridge server and CLI.
-- `.github/workflows/build.yml` — Manual-only (`workflow_dispatch`) CI workflow that runs `type-check` and builds Chrome (`.zip`) + Firefox (`.xpi`) artifacts (never runs on push/PR).
+- `.github/workflows/build.yml` — Manual-only (`workflow_dispatch`) CI workflow that runs `type-check`, builds Chrome (`AIStudioEnhancer-chrome.zip`) + Firefox (`AIStudioEnhancer-firefox.xpi`) archives, uploads Actions artifacts, and publishes/updates a GitHub Release (never runs on push/PR).
 
 ---
 
