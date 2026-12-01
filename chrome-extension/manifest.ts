@@ -45,7 +45,7 @@ const manifest = {
   content_scripts: [
     {
       matches: ['*://*.aistudio.google.com/*'],
-      js: ['response-tap.js', 'prompt-attachments-bridge.js'],
+      js: ['response-tap.js', 'prompt-attachments-bridge.js', 'ab-test-blocker.js'],
       run_at: 'document_start',
       world: 'MAIN',
     },

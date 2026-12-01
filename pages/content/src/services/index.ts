@@ -10,6 +10,7 @@ import { composerBridge } from './composer-bridge';
 import { toolTurnOrchestrator } from './tool-turn-orchestrator';
 import { networkResponseStore } from './network-response-store';
 import { customSttService } from './custom-stt.service';
+import { abTestBlockerService } from './ab-test-blocker.service';
 import { runSettingsUiService } from '../components/runSettings';
 
 const logger = createLogger('Services Index');
@@ -34,6 +35,7 @@ export {
 export { ToolTurnOrchestrator, toolTurnOrchestrator } from './tool-turn-orchestrator';
 export { networkResponseStore } from './network-response-store';
 export { customSttService, buildSttWebSocketUrl } from './custom-stt.service';
+export { abTestBlockerService, type AbTestBlockerStatus } from './ab-test-blocker.service';
 export { runSettingsUiService } from '../components/runSettings';
 
 export async function initializeAllServices(): Promise<void> {
@@ -41,6 +43,7 @@ export async function initializeAllServices(): Promise<void> {
 
   try {
     networkResponseStore.initialize();
+    abTestBlockerService.initialize();
     composerBridge.initialize();
     customSttService.initialize();
     systemInstructionsService.initialize();
@@ -63,6 +66,7 @@ export async function cleanupAllServices(): Promise<void> {
     systemInstructionsService.cleanup();
     customSttService.cleanup();
     composerBridge.cleanup();
+    abTestBlockerService.cleanup();
     networkResponseStore.cleanup();
 
     logger.debug('[Services] All services cleaned up successfully');

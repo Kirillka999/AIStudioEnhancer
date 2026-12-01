@@ -23,6 +23,8 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMc
   const { mcpEnabled, setMCPEnabled } = useMCPState();
   const messageQueuesEnabled = useUIStore(s => s.messageQueuesEnabled);
   const setMessageQueuesEnabled = useUIStore(s => s.setMessageQueuesEnabled);
+  const blockAbTestsEnabled = useUIStore(s => s.blockAbTestsEnabled);
+  const setBlockAbTestsEnabled = useUIStore(s => s.setBlockAbTestsEnabled);
   const customSttEnabled = useUIStore(s => s.customSttEnabled);
   const customSttServerUrl = useUIStore(s => s.customSttServerUrl);
   const setCustomSttEnabled = useUIStore(s => s.setCustomSttEnabled);
@@ -99,6 +101,19 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMc
                 checked={messageQueuesEnabled}
                 ariaLabel="Toggle Message queuing"
                 onChange={next => setMessageQueuesEnabled(next)}
+              />
+            </div>
+          </div>
+
+          <div className="ase-setting-row">
+            <div className="ase-setting-label-wrap">
+              <p className="ase-setting-label">Block A/B tests</p>
+            </div>
+            <div className="ase-setting-actions">
+              <SlideSwitch
+                checked={blockAbTestsEnabled}
+                ariaLabel="Toggle Block A/B tests"
+                onChange={next => setBlockAbTestsEnabled(next)}
               />
             </div>
           </div>

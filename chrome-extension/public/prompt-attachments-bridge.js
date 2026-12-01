@@ -229,41 +229,60 @@
     }
   }
 
-  function installMakerSuiteHook() {
+  function onMakerSuiteReady(cb) {
     var ns = window.default_MakerSuite;
     if (!ns || typeof ns !== 'object') {
       ns = {};
       window.default_MakerSuite = ns;
     }
 
-    // If base-js already loaded (unlikely at document_start), scan immediately.
     if (typeof ns._ModuleManager_initialize === 'function') {
-      scanNamespace(ns);
+      try {
+        cb(ns);
+      } catch (_) {
+        /* ignore */
+      }
       return;
     }
 
-    // Zero-overhead one-shot trap on `_ModuleManager_initialize`, which base-js
-    // assigns synchronously right before Angular's microtask bootstrap runs.
-    try {
-      Object.defineProperty(ns, '_ModuleManager_initialize', {
-        configurable: true,
-        enumerable: true,
-        get: function () {
-          return undefined;
-        },
-        set: function (fn) {
-          delete ns._ModuleManager_initialize;
-          ns._ModuleManager_initialize = fn;
-          try {
-            scanNamespace(ns);
-          } catch (_) {
-            /* ignore */
-          }
-        },
-      });
-    } catch (_) {
-      /* ignore if non-configurable */
+    var queue = window.__aseMakerSuiteReadyCallbacks;
+    if (!Array.isArray(queue)) {
+      queue = [];
+      window.__aseMakerSuiteReadyCallbacks = queue;
+      // Zero-overhead one-shot trap on `_ModuleManager_initialize`, which base-js
+      // assigns synchronously right before Angular's microtask bootstrap runs.
+      try {
+        Object.defineProperty(ns, '_ModuleManager_initialize', {
+          configurable: true,
+          enumerable: true,
+          get: function () {
+            return undefined;
+          },
+          set: function (fn) {
+            delete ns._ModuleManager_initialize;
+            ns._ModuleManager_initialize = fn;
+            var callbacks = queue.slice();
+            queue.length = 0;
+            for (var i = 0; i < callbacks.length; i++) {
+              try {
+                callbacks[i](ns);
+              } catch (_) {
+                /* ignore */
+              }
+            }
+          },
+        });
+      } catch (_) {
+        /* ignore if non-configurable */
+      }
     }
+    queue.push(cb);
+  }
+
+  function installMakerSuiteHook() {
+    onMakerSuiteReady(function (ns) {
+      scanNamespace(ns);
+    });
   }
 
   function getActiveRecord() {
