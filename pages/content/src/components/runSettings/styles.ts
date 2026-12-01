@@ -280,6 +280,78 @@ export const RUN_SETTINGS_CSS = `
   animation: ase-dialog-in 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+.ase-modal-surface--compact {
+  width: min(500px, calc(100vw - 32px));
+}
+
+.ase-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ase-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ase-form-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-v3-text, light-dark(#1c1c1c, #d4d4d4));
+}
+
+.ase-input--full {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+}
+
+.ase-input--mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.ase-input--with-icon-right {
+  padding-right: 38px;
+}
+
+.ase-input-with-action {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ase-input-trailing-btn {
+  position: absolute;
+  right: 4px;
+  width: 30px;
+  height: 30px;
+}
+
+.ase-form-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-v3-text-var, light-dark(rgba(28, 28, 28, 0.64), #8c8c8c));
+  word-break: break-word;
+}
+
+.ase-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: var(--color-v3-surface-container-high, light-dark(#f2f2f2, #2a2a2a));
+  color: var(--color-v3-text, light-dark(#1c1c1c, #d4d4d4));
+}
+
+.ase-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .ase-modal-header {
   display: flex;
   align-items: center;

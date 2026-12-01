@@ -4,11 +4,15 @@ import { createLogger } from '@extension/shared/lib/logger';
 import { injectRunSettingsStyles, removeRunSettingsStyles } from './styles';
 import { RunSettingsSection } from './RunSettingsSection';
 import { McpSettingsModal } from './McpSettingsModal';
+import { CustomSttModal } from './CustomSttModal';
+import { customSttService } from '../../services/custom-stt.service';
 
 const logger = createLogger('RunSettingsUI');
 
 const SECTION_ID = 'aistudio-enhancer-run-settings';
 const MODAL_ROOT_ID = 'aistudio-enhancer-modal-root';
+
+type ActiveModal = 'mcp' | 'stt' | null;
 
 class RunSettingsUiService {
   private static instance: RunSettingsUiService | null = null;
@@ -24,7 +28,7 @@ class RunSettingsUiService {
 
   private modalHost: HTMLDivElement | null = null;
   private modalRoot: Root | null = null;
-  private isModalOpen = false;
+  private activeModal: ActiveModal = null;
 
   static getInstance(): RunSettingsUiService {
     if (!RunSettingsUiService.instance) {
@@ -43,12 +47,16 @@ class RunSettingsUiService {
     this.ensureSectionMounted();
     this.startObservers();
 
+    customSttService.setConfigModalRequester(() => this.openSttModal());
+
     logger.debug('RunSettingsUiService initialized');
   }
 
   public cleanup(): void {
     if (!this.isInitialized) return;
     this.isInitialized = false;
+
+    customSttService.setConfigModalRequester(null);
 
     this.observer?.disconnect();
     this.observer = null;
@@ -71,13 +79,19 @@ class RunSettingsUiService {
   }
 
   public openModal(): void {
-    this.isModalOpen = true;
+    this.activeModal = 'mcp';
+    this.ensureModalMounted();
+    this.renderModal();
+  }
+
+  public openSttModal(): void {
+    this.activeModal = 'stt';
     this.ensureModalMounted();
     this.renderModal();
   }
 
   public closeModal(): void {
-    this.isModalOpen = false;
+    this.activeModal = null;
     this.renderModal();
   }
 
@@ -136,7 +150,8 @@ class RunSettingsUiService {
     const root = createRoot(host);
     root.render(
       React.createElement(RunSettingsSection, {
-        onOpenEditModal: () => this.openModal(),
+        onOpenMcpModal: () => this.openModal(),
+        onOpenSttModal: () => this.openSttModal(),
       }),
     );
 
@@ -182,10 +197,18 @@ class RunSettingsUiService {
   private renderModal(): void {
     if (!this.modalRoot) return;
     this.modalRoot.render(
-      React.createElement(McpSettingsModal, {
-        open: this.isModalOpen,
-        onClose: () => this.closeModal(),
-      }),
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(McpSettingsModal, {
+          open: this.activeModal === 'mcp',
+          onClose: () => this.closeModal(),
+        }),
+        React.createElement(CustomSttModal, {
+          open: this.activeModal === 'stt',
+          onClose: () => this.closeModal(),
+        }),
+      ),
     );
   }
 
@@ -202,7 +225,7 @@ class RunSettingsUiService {
       this.modalHost.remove();
       this.modalHost = null;
     }
-    this.isModalOpen = false;
+    this.activeModal = null;
   }
 
   private scheduleCheck(): void {

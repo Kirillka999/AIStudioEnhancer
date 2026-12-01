@@ -5,7 +5,8 @@ import { useUIStore } from '../../stores/ui.store';
 import { SlideSwitch } from './SlideSwitch';
 
 interface RunSettingsSectionProps {
-  onOpenEditModal: () => void;
+  onOpenMcpModal: () => void;
+  onOpenSttModal: () => void;
 }
 
 const COLLAPSE_STORAGE_KEY = 'aiStudioEnhancer.runSettingsCollapsed';
@@ -18,10 +19,13 @@ function loadCollapsedState(): boolean {
   }
 }
 
-export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenEditModal }) => {
+export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMcpModal, onOpenSttModal }) => {
   const { mcpEnabled, setMCPEnabled } = useMCPState();
   const messageQueuesEnabled = useUIStore(s => s.messageQueuesEnabled);
   const setMessageQueuesEnabled = useUIStore(s => s.setMessageQueuesEnabled);
+  const customSttEnabled = useUIStore(s => s.customSttEnabled);
+  const customSttServerUrl = useUIStore(s => s.customSttServerUrl);
+  const setCustomSttEnabled = useUIStore(s => s.setCustomSttEnabled);
   const [collapsed, setCollapsed] = useState<boolean>(loadCollapsedState);
 
   const toggleCollapsed = () => {
@@ -75,7 +79,7 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenEd
                 type="button"
                 className={`ase-edit-btn${mcpEnabled ? '' : ' ase-edit-btn--muted'}`}
                 aria-label="Edit MCP servers and tools"
-                onClick={onOpenEditModal}>
+                onClick={onOpenMcpModal}>
                 Edit
               </button>
               <SlideSwitch
@@ -95,6 +99,31 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenEd
                 checked={messageQueuesEnabled}
                 ariaLabel="Toggle Message queuing"
                 onChange={next => setMessageQueuesEnabled(next)}
+              />
+            </div>
+          </div>
+
+          <div className="ase-setting-row">
+            <div className="ase-setting-label-wrap">
+              <p className="ase-setting-label">Custom STT</p>
+            </div>
+            <div className="ase-setting-actions">
+              <button
+                type="button"
+                className={`ase-edit-btn${customSttEnabled ? '' : ' ase-edit-btn--muted'}`}
+                aria-label="Edit Custom STT settings"
+                onClick={onOpenSttModal}>
+                Edit
+              </button>
+              <SlideSwitch
+                checked={customSttEnabled}
+                ariaLabel="Toggle Custom STT"
+                onChange={next => {
+                  setCustomSttEnabled(next);
+                  if (next && !customSttServerUrl.trim()) {
+                    onOpenSttModal();
+                  }
+                }}
               />
             </div>
           </div>

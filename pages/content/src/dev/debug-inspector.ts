@@ -7,6 +7,7 @@ import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
 import { useUIStore } from '../stores/ui.store';
 import { composerBridge } from '../services/composer-bridge';
+import { customSttService } from '../services/custom-stt.service';
 import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
 import { networkResponseStore } from '../services/network-response-store';
 import { runSettingsUiService } from '../components/runSettings';
@@ -256,6 +257,9 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
         ui: {
           mcpEnabled: ui.mcpEnabled,
           messageQueuesEnabled: ui.messageQueuesEnabled,
+          customSttEnabled: ui.customSttEnabled,
+          customSttConfigured: Boolean(ui.customSttServerUrl.trim()),
+          customSttStatus: customSttService.getStatus(),
           sidebar: ui.sidebar,
           preferences: ui.preferences,
         },
@@ -327,9 +331,13 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
     }
 
     case 'set-settings-modal': {
-      if (params.open) runSettingsUiService.openModal();
-      else runSettingsUiService.closeModal();
-      return { open: Boolean(params.open) };
+      if (params.open) {
+        if (params.modal === 'stt') runSettingsUiService.openSttModal();
+        else runSettingsUiService.openModal();
+      } else {
+        runSettingsUiService.closeModal();
+      }
+      return { open: Boolean(params.open), modal: params.open ? (params.modal === 'stt' ? 'stt' : 'mcp') : null };
     }
 
     case 'find-css': {

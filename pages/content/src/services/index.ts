@@ -9,6 +9,7 @@ import { systemInstructionsService } from './system-instructions.service';
 import { composerBridge } from './composer-bridge';
 import { toolTurnOrchestrator } from './tool-turn-orchestrator';
 import { networkResponseStore } from './network-response-store';
+import { customSttService } from './custom-stt.service';
 import { runSettingsUiService } from '../components/runSettings';
 
 const logger = createLogger('Services Index');
@@ -26,6 +27,7 @@ export { SystemInstructionsService, systemInstructionsService } from './system-i
 export { ComposerBridge, composerBridge, type QueuedUserMessage } from './composer-bridge';
 export { ToolTurnOrchestrator, toolTurnOrchestrator } from './tool-turn-orchestrator';
 export { networkResponseStore } from './network-response-store';
+export { customSttService, buildSttWebSocketUrl } from './custom-stt.service';
 export { runSettingsUiService } from '../components/runSettings';
 
 export async function initializeAllServices(): Promise<void> {
@@ -34,6 +36,7 @@ export async function initializeAllServices(): Promise<void> {
   try {
     networkResponseStore.initialize();
     composerBridge.initialize();
+    customSttService.initialize();
     systemInstructionsService.initialize();
     toolTurnOrchestrator.initialize();
     runSettingsUiService.initialize();
@@ -52,6 +55,7 @@ export async function cleanupAllServices(): Promise<void> {
     runSettingsUiService.cleanup();
     toolTurnOrchestrator.cleanup();
     systemInstructionsService.cleanup();
+    customSttService.cleanup();
     composerBridge.cleanup();
     networkResponseStore.cleanup();
 

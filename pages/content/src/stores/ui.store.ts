@@ -19,6 +19,9 @@ export interface UIState {
   theme: GlobalSettings['theme']; // Centralized theme management
   mcpEnabled: boolean; // Separate MCP toggle state that persists across page refreshes
   messageQueuesEnabled: boolean; // Toggle for message queueing while generating or running tools
+  customSttEnabled: boolean; // Replace AI Studio mic button with custom WebSocket STT
+  customSttServerUrl: string; // Base URL or WS URL of custom STT server
+  customSttApiKey: string; // API key sent as api_key query param
 
   // Actions
   toggleSidebar: (reason?: string) => void;
@@ -37,6 +40,8 @@ export interface UIState {
   setTheme: (theme: GlobalSettings['theme']) => void;
   setMCPEnabled: (enabled: boolean, reason?: string) => void; // Action to control MCP state
   setMessageQueuesEnabled: (enabled: boolean) => void;
+  setCustomSttEnabled: (enabled: boolean) => void;
+  setCustomSttConfig: (config: { serverUrl?: string; apiKey?: string }) => void;
 }
 
 const initialSidebarState: SidebarState = {
@@ -65,7 +70,7 @@ export const initialUserPreferences: UserPreferences = {
   autoSubmitDelay: 2,   // Default delay in seconds
 };
 
-const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSidebar' | 'setSidebarVisibility' | 'updatePreferences' | 'addNotification' | 'addRemoteNotification' | 'removeNotification' | 'dismissNotification' | 'clearNotifications' | 'openModal' | 'closeModal' | 'setGlobalLoading' | 'setTheme' | 'setMCPEnabled' | 'setMessageQueuesEnabled'> = {
+const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSidebar' | 'setSidebarVisibility' | 'updatePreferences' | 'addNotification' | 'addRemoteNotification' | 'removeNotification' | 'dismissNotification' | 'clearNotifications' | 'openModal' | 'closeModal' | 'setGlobalLoading' | 'setTheme' | 'setMCPEnabled' | 'setMessageQueuesEnabled' | 'setCustomSttEnabled' | 'setCustomSttConfig'> = {
   sidebar: initialSidebarState,
   preferences: initialUserPreferences,
   notifications: [],
@@ -74,6 +79,9 @@ const initialState: Omit<UIState, 'toggleSidebar' | 'toggleMinimize' | 'resizeSi
   theme: initialUserPreferences.theme,
   mcpEnabled: true, // Default to enabled - user must explicitly disable MCP
   messageQueuesEnabled: true, // Default to enabled - user can toggle off in Run settings
+  customSttEnabled: false,
+  customSttServerUrl: '',
+  customSttApiKey: '',
 };
 
 export const useUIStore = create<UIState>()(
@@ -272,6 +280,19 @@ export const useUIStore = create<UIState>()(
           set({ messageQueuesEnabled: enabled });
           logger.debug(`Message queues toggle set to ${enabled}`);
         },
+
+        setCustomSttEnabled: (enabled: boolean) => {
+          set({ customSttEnabled: enabled });
+          logger.debug(`Custom STT toggle set to ${enabled}`);
+        },
+
+        setCustomSttConfig: (config: { serverUrl?: string; apiKey?: string }) => {
+          set(state => ({
+            customSttServerUrl: config.serverUrl !== undefined ? config.serverUrl : state.customSttServerUrl,
+            customSttApiKey: config.apiKey !== undefined ? config.apiKey : state.customSttApiKey,
+          }));
+          logger.debug('Custom STT config updated');
+        },
       }),
       {
         name: 'aistudio-enhancer-ui-store',
@@ -288,6 +309,9 @@ export const useUIStore = create<UIState>()(
           theme: state.theme, // Persist theme
           mcpEnabled: state.mcpEnabled, // Persist MCP toggle state across page refreshes
           messageQueuesEnabled: state.messageQueuesEnabled,
+          customSttEnabled: state.customSttEnabled,
+          customSttServerUrl: state.customSttServerUrl,
+          customSttApiKey: state.customSttApiKey,
         }),
         // Deep-merge preferences so newly-added keys (e.g. promptMode, autoDiscovery)
         // fall back to their defaults for users whose persisted blob predates them.

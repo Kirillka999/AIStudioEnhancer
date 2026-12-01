@@ -77,6 +77,9 @@ export class ComposerBridge {
   private queuedMessages: QueuedUserMessage[] = [];
   private isToolsRunningFn: () => boolean = () => false;
   private cancelToolsFn: () => void = () => {};
+  private beforeUserSubmitHook: (() => Promise<void>) | null = null;
+  private isDictatingFn: () => boolean = () => false;
+  private lastSttPartial = '';
   private unsubscribeUIStore: (() => void) | null = null;
   private overrideBtn: HTMLButtonElement | null = null;
   private lastOverrideMode: 'none' | 'stop' | 'run' = 'none';
@@ -106,6 +109,92 @@ export class ComposerBridge {
 
   public setToolsCancelHandler(fn: () => void): void {
     this.cancelToolsFn = fn;
+  }
+
+  public setBeforeUserSubmitHook(fn: (() => Promise<void>) | null): void {
+    this.beforeUserSubmitHook = fn;
+  }
+
+  public setIsDictatingProvider(fn: () => boolean): void {
+    this.isDictatingFn = fn;
+  }
+
+  public prepareDictationLeadingSpace(): void {
+    this.mountIfPossible();
+    const ta = this.getUserTextarea();
+    if (!ta) return;
+    if (ta.value.length > 0 && !ta.value.endsWith(' ') && !ta.value.endsWith('\n')) {
+      ta.value += ' ';
+      this.savedDraft = ta.value;
+      this.syncUserTextareaHeight(ta);
+      this.syncCanSendAttr(ta);
+    }
+    this.lastSttPartial = '';
+    this.focusUserComposerAtEnd();
+  }
+
+  public applySttPartial(newPartial: string): void {
+    this.mountIfPossible();
+    const ta = this.getUserTextarea();
+    if (!ta) return;
+
+    let current = ta.value;
+    if (this.lastSttPartial && current.endsWith(this.lastSttPartial)) {
+      current = current.slice(0, current.length - this.lastSttPartial.length);
+    }
+
+    if (newPartial === '') {
+      this.lastSttPartial = '';
+    } else {
+      current += newPartial;
+      this.lastSttPartial = newPartial;
+    }
+
+    ta.value = current;
+    this.savedDraft = current;
+    this.syncUserTextareaHeight(ta);
+    this.syncCanSendAttr(ta);
+    ta.selectionStart = current.length;
+    ta.selectionEnd = current.length;
+    ta.scrollTop = ta.scrollHeight;
+  }
+
+  public commitSttText(deltaText: string): void {
+    this.mountIfPossible();
+    const ta = this.getUserTextarea();
+    if (!ta) return;
+
+    let current = ta.value;
+    if (this.lastSttPartial && current.endsWith(this.lastSttPartial)) {
+      current = current.slice(0, current.length - this.lastSttPartial.length);
+    }
+    this.lastSttPartial = '';
+    current += deltaText;
+
+    ta.value = current;
+    this.savedDraft = current;
+    this.syncUserTextareaHeight(ta);
+    this.syncCanSendAttr(ta);
+    ta.selectionStart = current.length;
+    ta.selectionEnd = current.length;
+    ta.scrollTop = ta.scrollHeight;
+  }
+
+  public resetSttPartial(): void {
+    this.lastSttPartial = '';
+  }
+
+  public focusUserComposerAtEnd(): void {
+    const ta = this.getUserTextarea();
+    if (!ta || !document.contains(ta)) return;
+    try {
+      ta.focus({ preventScroll: true });
+      ta.selectionStart = ta.value.length;
+      ta.selectionEnd = ta.value.length;
+      ta.scrollTop = ta.scrollHeight;
+    } catch {
+      // ignore focus failure
+    }
   }
 
   public initialize(): void {
@@ -238,7 +327,7 @@ export class ComposerBridge {
     const modelGenerating = this.isModelGenerating();
     const toolsBusy = this.isToolsRunningFn() || this.isSending;
     const userTa = this.getUserTextarea();
-    const hasUserText = Boolean(userTa && userTa.value.trim().length > 0);
+    const hasUserText = Boolean(userTa && userTa.value.trim().length > 0) || this.isDictatingFn();
 
     let desiredMode: 'none' | 'stop' | 'run' = 'none';
 
@@ -580,7 +669,7 @@ export class ComposerBridge {
       const userTa = this.getUserTextarea();
       const hasUserText = Boolean(userTa && userTa.value.trim().length > 0);
 
-      if (hasUserText) {
+      if (hasUserText || this.isDictatingFn()) {
         e.preventDefault();
         e.stopImmediatePropagation();
         void this.handleUserSubmit();
@@ -731,11 +820,20 @@ export class ComposerBridge {
     ta.style.height = `${nextHeight}px`;
   }
 
+  public syncCanSendState(): void {
+    const ta = this.getUserTextarea();
+    if (ta) {
+      this.syncCanSendAttr(ta);
+    } else {
+      this.syncRunButtonPresentation();
+    }
+  }
+
   private syncCanSendAttr(ta: HTMLTextAreaElement): void {
     const promptBox = ta.closest('.prompt-box-container');
     if (promptBox) {
-      const hasText = ta.value.trim().length > 0;
-      if (hasText) {
+      const canSend = ta.value.trim().length > 0 || this.isDictatingFn();
+      if (canSend) {
         if (promptBox.getAttribute(CAN_SEND_ATTR) !== 'true') {
           promptBox.setAttribute(CAN_SEND_ATTR, 'true');
         }
@@ -749,6 +847,12 @@ export class ComposerBridge {
   public async handleUserSubmit(): Promise<void> {
     const userTa = this.getUserTextarea();
     if (!userTa) return;
+
+    // If Custom STT dictation is active, stop & drain trailing audio first so
+    // the final committed words are included in this message instead of orphaned.
+    if (this.beforeUserSubmitHook) {
+      await this.beforeUserSubmitHook();
+    }
 
     const text = userTa.value.trim();
     if (!text) return;
