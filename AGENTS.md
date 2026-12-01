@@ -4,24 +4,35 @@ Guide for AI coding agents working on **AI Studio MCP** — a Manifest V3 browse
 
 ## Scope & Architecture
 
-This repo is a streamlined fork of MCP SuperAssistant stripped down to **Google AI Studio only** (all other AI site adapters, telemetry, Firebase Remote Config, and built-in `browser-tools` / tab picker / page capture have been removed).
+This repo is a streamlined fork of MCP SuperAssistant tailored exclusively to **Google AI Studio** (all other AI site adapters, telemetry, Firebase Remote Config, legacy `browser-tools` / tab picker / page capture, manual `Run`/`Insert` buttons, and legacy `Auto Insert`/`Auto Submit`/`Auto Execute` toggles have been removed).
+
+### Core Execution Flow
+1. **System Instructions Sync** (`system-instructions.service.ts`): MCP tool instructions are synced directly into AI Studio's native **System Instructions** dialog (`ms-system-instructions textarea`), wrapped in `<!-- AI-STUDIO-MCP:START --> ... <!-- AI-STUDIO-MCP:END -->` so user-written system instructions are preserved. Instructions are never injected into chat.
+2. **Isolated User Composer & Queue** (`composer-bridge.ts`): AI Studio's native `textarea[formcontrolname="promptText"]` is visually hidden (`mcp-native-transport-hidden`) and reserved strictly as a serialized transport channel. Users type into a dedicated `<textarea data-mcp-user-composer="true">`, so background `<function_result>` submissions never touch, overwrite, or move the user's draft or cursor. Submitting while tools are running or Gemini is generating queues the message in `#mcp-composer-bar-host` (Shadow DOM pill with Edit/Cancel) and auto-flushes once the agent loop is idle.
+3. **Autonomous Parallel Turn Orchestrator** (`tool-turn-orchestrator.ts`): When Gemini finishes a non-thought model turn containing one or more JSONL tool calls, all calls in that turn execute **automatically in parallel** (`Promise.allSettled`) via `mcpClient.callTool`. Results (including formatted `ERROR: ...`) are combined in ascending `call_id` order into a **single** message (`<function_result call_id="N">`) and sent automatically via `composerBridge.sendSystemMessage`. Tool cards have no `Run`/`Insert`/`Attach` buttons — only read-only status badges (`.mcp-exec-status-badge`) and collapsible results.
+4. **Off-Screen Virtual Scroll Support** (`response-tap.js` + `network-response-store.ts`): AI Studio virtualizes off-screen `<ms-chat-turn>` elements by emptying `.turn-content` to `<!---->`. A passive read-only `MAIN`-world `document_start` script (`chrome-extension/public/response-tap.js`) observes `GenerateContent` XHR/fetch responses and posts them to `NetworkResponseStore`. If the latest model turn is off-screen when generation finishes, `ToolTurnOrchestrator` executes its tool calls in the background without scrolling, and reconciles the card badges/results (`reconcileDeferredCardResults`) once the user scrolls back down. If no network capture is available, it defers execution without dropping the turn and shows a `Jump to reply ↓` button.
 
 ### Key Paths
-- `chrome-extension/manifest.ts` — MV3 manifest source (`*://*.aistudio.google.com/*`). When `CLI_CEB_FIREFOX=true`, `packages/dev-utils/lib/manifest-parser/impl.ts` automatically converts `background.service_worker` → `background.scripts` and `options_page` → `options_ui`.
+- `chrome-extension/manifest.ts` — MV3 manifest source (`*://*.aistudio.google.com/*`), including `response-tap.js` (`world: "MAIN"`, `run_at: "document_start"`). When `CLI_CEB_FIREFOX=true`, `packages/dev-utils/lib/manifest-parser/impl.ts` converts `background.service_worker` → `background.scripts` and `options_page` → `options_ui`.
+- `chrome-extension/public/response-tap.js` — Passive read-only `GenerateContent` response observer (cross-browser Firefox & Chrome MV3).
+- `chrome-extension/public/` — Official MCP logo master (`mcp_logo.png`, 640×640) and scaled icons (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`).
 - `chrome-extension/src/background/index.ts` — Background script managing MCP proxy connections (`sse`, `streamable-http`, `websocket`) and messaging with content scripts / options.
 - `chrome-extension/src/background/dev-debug-bridge.ts` — Dev-only WebSocket client (`ws://127.0.0.1:7082?role=background`).
 - `chrome-extension/src/mcpclient/` — MCP client & transport plugins (`SSEPlugin`, `StreamableHttpPlugin`, `WebSocketPlugin`).
-- `chrome-extension/public/` — Official MCP logo master (`mcp_logo.png`, 640×640) and scaled icons (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`).
-- `pages/content/src/plugins/adapters/aistudio.adapter.ts` — Google AI Studio adapter (DOM selectors, composer text insertion, submit, file attachment, MCP button injection, input-chip anchors).
+- `pages/content/src/services/composer-bridge.ts` — Isolated user composer, native transport mutex, Run/Stop interception, status bar & user message queue.
+- `pages/content/src/services/tool-turn-orchestrator.ts` — Turn-based parallel MCP tool orchestrator and deferred off-screen card reconciliation.
+- `pages/content/src/services/system-instructions.service.ts` — Native AI Studio System Instructions synchronization.
+- `pages/content/src/services/network-response-store.ts` — MakerSuite `GenerateContent` parser (skips thought parts) and JSONL call extractor.
+- `pages/content/src/plugins/adapters/aistudio.adapter.ts` — Google AI Studio adapter (MCP button injection, file attachment, URL tracking).
 - `pages/content/src/plugins/plugin-registry.ts` — Registers `SidebarPlugin` and `AIStudioAdapter`.
-- `pages/content/src/components/sidebar/` — Shadow DOM sidebar UI, tool list, instruction generators (`instructionGeneratorCompact.ts`, `instructionGeneratorJson.ts`, `instructionGenerator.ts`).
-- `pages/content/src/components/mcpPopover/` — MCP toolbar button and settings popover injected into AI Studio's `.buttons-row`.
-- `pages/content/src/render_prescript/` — Flicker-free JSONL tool-call parser and card renderer (`core/config.ts` holds AI Studio selectors).
-- `pages/content/src/services/input-chips.ts` — Compact input chips rendered above the prompt textarea.
-- `pages/content/src/dev/debug-inspector.ts` — Dev-only DOM, Shadow DOM, Zustand state, and console log inspector (`ws://127.0.0.1:7082?role=content`).
+- `pages/content/src/components/sidebar/` — Shadow DOM sidebar UI, tool list, instruction generators (`instructionGeneratorCompact.ts`, `instructionGeneratorJson.ts`).
+- `pages/content/src/components/mcpPopover/` — MCP toolbar button and popover (master `MCP` toggle + `Sync to System` / `Copy`).
+- `pages/content/src/render_prescript/` — Flicker-free JSONL tool-call parser, read-only status cards, and grouped multi-result pills (`renderer/functionBlock.ts`, `renderer/functionResult.ts`, `renderer/components.ts`, `renderer/styles.ts`).
+- `pages/content/src/dev/debug-inspector.ts` — Dev-only DOM, Shadow DOM, Zustand/composer state, network tap, and console log inspector (`ws://127.0.0.1:7082?role=content`).
 - `pages/options/src/Options.tsx` — Settings page (MCP server URL & transport).
 - `packages/` — Workspace packages (`shared`, `storage`, `ui`, `hmr`, `env`, `dev-utils`, `vite-config`, `i18n`, `zipper`, etc.).
 - `scripts/dev-debug-server.mjs` & `scripts/ff-debug.mjs` — Local dev debug bridge server and CLI.
+- `.github/workflows/build.yml` — Manual-only (`workflow_dispatch`) CI workflow that runs `type-check` and builds Chrome (`.zip`) + Firefox (`.xpi`) artifacts (never runs on push/PR).
 
 ---
 
@@ -47,7 +58,7 @@ pnpm build
 # Production build (Firefox — converts manifest to background.scripts + options_ui)
 pnpm build:firefox
 
-# Distribution zips
+# Distribution archives (dist-zip/*.zip for Chrome, dist-zip/*.xpi for Firefox)
 pnpm zip
 pnpm zip:firefox
 
@@ -95,7 +106,7 @@ Run two local background daemons while developing:
 From then on, edits in `pages/content/` or `pages/options/` rebuild in ~1–2 seconds and automatically refresh the AI Studio tab via HMR (`packages/hmr`).
 
 ### Inspecting the Live AI Studio Page
-Use `scripts/ff-debug.mjs` to inspect the live page, DOM, Shadow DOM, extension stores, and console errors at any time:
+Use `scripts/ff-debug.mjs` to inspect the live page, DOM, Shadow DOM, extension stores, composer state, network captures, and console errors:
 
 ```bash
 # Check connection status (background + content sockets)
@@ -104,7 +115,7 @@ node scripts/ff-debug.mjs status
 # List open Google AI Studio tabs
 node scripts/ff-debug.mjs tabs
 
-# Dump extension state (adapter status, Zustand stores, injected hosts)
+# Dump extension, adapter, composer, and orchestrator state
 node scripts/ff-debug.mjs state
 
 # Query any CSS selector (returns tag, classes, attrs, text, visibility, rect)
@@ -116,12 +127,19 @@ node scripts/ff-debug.mjs tree "main" 5 40
 # Read raw outerHTML of an element
 node scripts/ff-debug.mjs html ".prompt-box-container" 20000
 
-# Inspect inside an open Shadow DOM (e.g. sidebar or input chips)
+# Inspect inside an open Shadow DOM (e.g. sidebar or composer status/queue bar)
 node scripts/ff-debug.mjs shadow "#mcp-sidebar-host"
-node scripts/ff-debug.mjs shadow "#mcp-sidebar-host" "button"
+node scripts/ff-debug.mjs shadow "#mcp-composer-bar-host"
 
 # Read captured console.warn, console.error, and uncaught page errors
 node scripts/ff-debug.mjs logs
+
+# Inspect the last captured GenerateContent network response (dev-only)
+node scripts/ff-debug.mjs raw '{"action":"last-net-response"}'
+
+# Drive the isolated user composer for end-to-end tests (dev-only)
+node scripts/ff-debug.mjs raw '{"action":"composer-draft","params":{"text":"draft text"}}'
+node scripts/ff-debug.mjs raw '{"action":"composer-submit","params":{"text":"hello"}}'
 
 # Send arbitrary structured params (e.g. computed styles or outerHTML per match)
 node scripts/ff-debug.mjs raw '{"action":"query","params":{"selector":".mcp-aistudio-button-base","includeStyles":["color","background-color"],"includeHtml":true}}'
@@ -136,10 +154,17 @@ node scripts/ff-debug.mjs raw '{"action":"query","params":{"selector":".mcp-aist
 2. **IIFE content script bundle:**
    `pages/content` bundles as IIFE (`dist/content/index.iife.js` / `index.iife_dev.js`). Avoid dynamic `import()` code-splitting inside `pages/content/src`.
 3. **Incremental watch rebuilds of `chrome-extension/`:**
-   `chrome-extension/vite.config.mts` uses `vite-plugin-node-polyfills`, which can fail during incremental watch rebuilds with `[commonjs] Cannot read properties of undefined (reading 'resolved')`. After editing `chrome-extension/manifest.ts` or `chrome-extension/src/background/`, restart the watch process (or run a fresh build), then ask the user to click **Reload** in `about:debugging` and refresh the AI Studio tab.
+   `chrome-extension/vite.config.mts` uses `vite-plugin-node-polyfills`, which can fail during incremental watch rebuilds with `[commonjs] Cannot read properties of undefined (reading 'resolved')`. After editing `chrome-extension/manifest.ts`, `chrome-extension/public/`, or `chrome-extension/src/background/`, restart the watch process (or run a fresh build), then ask the user to click **Reload** in `about:debugging` and refresh the AI Studio tab.
 4. **Firefox `chrome.*` vs `browser.*`:**
    In Firefox MV3, prefer `browser.*` (from `webextension-polyfill`) or callback-wrapped `chrome.*` for messaging APIs like `tabs.sendMessage`; awaiting `chrome.tabs.sendMessage(...)` without a callback can resolve to `undefined`.
-5. **Logo / icons in dark mode:**
+5. **AI Studio virtual scroll & thinking turns:**
+   - Off-screen `<ms-chat-turn>` elements have an empty `<div class="turn-content"><!----></div>`. Never assume `calls.length === 0` if `.turn-content` is unmounted.
+   - Thinking models (e.g., `gemini-4-hydrogen`) render thoughts in a separate `<ms-chat-turn class="thought-activity-host">` and tag thought tuples in `GenerateContent` JSON with a truthy flag (`1`/`true`) at tuple index `>= 2`. Always skip both so thought text never triggers tool calls.
+6. **AI Studio locale-independent selectors:**
+   UI labels (like `Stop` or `Close panel` / `Cerrar panel`) are localized. Detect model generation via `ms-run-button` containing Material symbol `progress_activity` or lacking `.run-button-label`, and close dialogs via `mat-dialog-container button[data-test-close-button], mat-dialog-container button[mat-dialog-close]`.
+7. **Composer focus & cursor isolation:**
+   Angular click handlers on `.prompt-box-container` call `nativeTextarea.focus()` if click/mouse/input events bubble up. Keep event propagation stopped on `textarea[data-mcp-user-composer="true"]` (except file/image `paste`), redirect `focusin` from the hidden native textarea back to the user textarea, and **never** call `setSelectionRange` with a pre-await cursor snapshot after async delays.
+8. **Logo / icons in dark mode:**
    The official MCP icon (`chrome-extension/public/mcp_logo.png` and scaled `icon-*.png`) is black on a transparent background. Always render it with `dark:invert` (Tailwind UI in `Sidebar.tsx` / `Options.tsx`) or CSS `mask-image` + `backgroundColor: currentColor` (`mcpPopover.tsx`) so it stays legible across light/dark themes and button states.
-6. **Verification:**
-   Always run `turbo type-check` after edits. When changing AI Studio selectors or UI, also verify live DOM/state via `node scripts/ff-debug.mjs` against the user's open AI Studio tab.
+9. **Verification:**
+   Always run `turbo type-check` after edits. When changing AI Studio selectors, composer logic, or UI, also verify live DOM/state via `node scripts/ff-debug.mjs` against the user's open AI Studio tab.
