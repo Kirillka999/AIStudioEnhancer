@@ -25,6 +25,12 @@ export {
 
 export { SystemInstructionsService, systemInstructionsService } from './system-instructions.service';
 export { ComposerBridge, composerBridge, type QueuedUserMessage } from './composer-bridge';
+export {
+  promptAttachmentsBridge,
+  type AttachmentKind,
+  type PromptAttachmentsState,
+  type QueuedAttachmentSummary,
+} from './prompt-attachments-bridge';
 export { ToolTurnOrchestrator, toolTurnOrchestrator } from './tool-turn-orchestrator';
 export { networkResponseStore } from './network-response-store';
 export { customSttService, buildSttWebSocketUrl } from './custom-stt.service';

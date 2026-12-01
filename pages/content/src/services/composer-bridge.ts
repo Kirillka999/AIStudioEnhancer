@@ -19,6 +19,11 @@
 
 import { createLogger } from '@extension/shared/lib/logger';
 import { systemInstructionsService } from './system-instructions.service';
+import {
+  promptAttachmentsBridge,
+  type AttachmentKind,
+  type QueuedAttachmentSummary,
+} from './prompt-attachments-bridge';
 import { useUIStore } from '../stores/ui.store';
 
 const logger = createLogger('ComposerBridge');
@@ -34,6 +39,8 @@ const CAN_SEND_ATTR = 'data-mcp-user-has-text';
 export interface QueuedUserMessage {
   id: string;
   text: string;
+  attachments: QueuedAttachmentSummary[];
+  attachmentStashId: string | null;
   createdAt: number;
 }
 
@@ -81,6 +88,7 @@ export class ComposerBridge {
   private isDictatingFn: () => boolean = () => false;
   private lastSttPartial = '';
   private unsubscribeUIStore: (() => void) | null = null;
+  private unsubscribeAttachments: (() => void) | null = null;
   private overrideBtn: HTMLButtonElement | null = null;
   private lastOverrideMode: 'none' | 'stop' | 'run' = 'none';
 
@@ -202,6 +210,11 @@ export class ComposerBridge {
     this.isInitialized = true;
     this.lastUrl = window.location.href;
 
+    promptAttachmentsBridge.initialize();
+    this.unsubscribeAttachments = promptAttachmentsBridge.subscribe(() => {
+      this.syncCanSendState();
+    });
+
     this.injectStyles();
     this.mountIfPossible();
     this.setupGlobalInterceptors();
@@ -210,15 +223,24 @@ export class ComposerBridge {
     this.unsubscribeUIStore = useUIStore.subscribe((state, prevState) => {
       if (state.messageQueuesEnabled !== prevState.messageQueuesEnabled) {
         if (!state.messageQueuesEnabled && this.queuedMessages.length > 0) {
-          // Restore queued messages back to the user's draft so nothing is lost
-          const restored = this.queuedMessages.map(m => m.text).join('\n');
+          // Restore queued messages (both text and attachments) back to the user's draft so nothing is lost
+          const restoredItems = [...this.queuedMessages];
           this.queuedMessages = [];
+          const restoredText = restoredItems
+            .map(m => m.text)
+            .filter(Boolean)
+            .join('\n');
           const ta = this.getUserTextarea();
-          if (ta) {
-            ta.value = ta.value ? `${restored}\n${ta.value}` : restored;
+          if (ta && restoredText) {
+            ta.value = ta.value ? `${restoredText}\n${ta.value}` : restoredText;
             this.savedDraft = ta.value;
             this.syncUserTextareaHeight(ta);
             this.syncCanSendAttr(ta);
+          }
+          for (const m of restoredItems) {
+            if (m.attachmentStashId) {
+              void promptAttachmentsBridge.restoreStash(m.attachmentStashId, { mode: 'merge' });
+            }
           }
           this.renderBar();
         }
@@ -230,6 +252,9 @@ export class ComposerBridge {
   }
 
   public cleanup(): void {
+    this.unsubscribeAttachments?.();
+    this.unsubscribeAttachments = null;
+    promptAttachmentsBridge.cleanup();
     this.unsubscribeUIStore?.();
     this.unsubscribeUIStore = null;
     this.domObserver?.disconnect();
@@ -327,7 +352,10 @@ export class ComposerBridge {
     const modelGenerating = this.isModelGenerating();
     const toolsBusy = this.isToolsRunningFn() || this.isSending;
     const userTa = this.getUserTextarea();
-    const hasUserText = Boolean(userTa && userTa.value.trim().length > 0) || this.isDictatingFn();
+    const attState = promptAttachmentsBridge.getCachedState();
+    const hasUserText = Boolean(userTa && userTa.value.trim().length > 0);
+    const hasUserContent = hasUserText || attState.count > 0 || this.isDictatingFn();
+    const canQueueSubmit = hasUserContent && !attState.hasPreparing;
 
     let desiredMode: 'none' | 'stop' | 'run' = 'none';
 
@@ -414,16 +442,19 @@ export class ComposerBridge {
           '<span class="material-symbols-outlined notranslate ase-run-key-icon" aria-hidden="true">keyboard_return</span>';
         this.lastOverrideMode = 'run';
       }
-      if (hasUserText) {
+      if (canQueueSubmit) {
         if (btn.hasAttribute('aria-disabled')) btn.removeAttribute('aria-disabled');
         if (btn.classList.contains('ase-run-override-btn--muted')) {
           btn.classList.remove('ase-run-override-btn--muted');
         }
+        if (btn.title) btn.title = '';
       } else {
         if (btn.getAttribute('aria-disabled') !== 'true') btn.setAttribute('aria-disabled', 'true');
         if (!btn.classList.contains('ase-run-override-btn--muted')) {
           btn.classList.add('ase-run-override-btn--muted');
         }
+        const nextTitle = attState.hasPreparing ? 'Waiting for attachments to finish preparing...' : '';
+        if (btn.title !== nextTitle) btn.title = nextTitle;
       }
     }
   }
@@ -445,18 +476,18 @@ export class ComposerBridge {
 
   /**
    * Send a system-generated message (e.g. combined `<function_result>` batch) through the hidden native
-   * transport channel without touching the user's draft textarea or losing their focus/cursor.
+   * transport channel without touching the user's draft textarea, attachments, or losing their focus/cursor.
    */
   public sendSystemMessage(text: string): Promise<boolean> {
     if (!text.trim()) return Promise.resolve(false);
     this.sendChain = this.sendChain
       .catch(() => false)
-      .then(() => this.sendViaNativeTransport(text, { isSystem: true }));
+      .then(() => this.sendViaNativeTransport(text, { isSystem: true, attachmentStashId: null }));
     return this.sendChain;
   }
 
   /**
-   * Flush the next queued user message once Gemini and all MCP tools are idle.
+   * Flush the next queued user message (text and/or attachments) once Gemini and all MCP tools are idle.
    */
   public async flushQueueIfIdle(): Promise<boolean> {
     if (!useUIStore.getState().messageQueuesEnabled) return false;
@@ -467,19 +498,27 @@ export class ComposerBridge {
     if (!next) return false;
     this.renderBar();
 
-    logger.debug(`Flushing queued user message (${next.text.length} chars)`);
+    logger.debug(
+      `Flushing queued user message (${next.text.length} chars, ${next.attachments.length} attachment(s))`,
+    );
     await systemInstructionsService.syncIfNeeded();
 
-    const sent = await this.enqueueTransportSend(next.text, { isSystem: false });
+    const sent = await this.enqueueTransportSend(next.text, {
+      isSystem: false,
+      attachmentStashId: next.attachmentStashId,
+    });
     if (!sent) {
-      // Restore to front of queue if transport failed
+      // Restore to front of queue if transport failed (stash was kept intact via keepStash: true)
       this.queuedMessages.unshift(next);
       this.renderBar();
     }
     return sent;
   }
 
-  private enqueueTransportSend(text: string, opts: { isSystem: boolean }): Promise<boolean> {
+  private enqueueTransportSend(
+    text: string,
+    opts: { isSystem: boolean; attachmentStashId?: string | null },
+  ): Promise<boolean> {
     this.sendChain = this.sendChain
       .catch(() => false)
       .then(() => this.sendViaNativeTransport(text, opts));
@@ -629,13 +668,16 @@ export class ComposerBridge {
         const currentUrl = window.location.href;
         if (currentUrl !== this.lastUrl) {
           this.lastUrl = currentUrl;
-          // Clear pending queue on explicit navigation to a different chat
+          // Clear pending queue & stashed attachments on explicit navigation to a different chat
           if (this.queuedMessages.length > 0) {
             this.queuedMessages = [];
+            this.renderBar();
           }
+          void promptAttachmentsBridge.clearAllStashes();
           this.savedDraft = '';
         }
         this.mountIfPossible();
+        this.pullUnexpectedNativeText();
         this.syncRunButtonPresentation();
       }, 100);
     });
@@ -648,8 +690,28 @@ export class ComposerBridge {
     // Periodic safety check for Angular SPA view replacements
     this.ensureInterval = setInterval(() => {
       this.mountIfPossible();
+      this.pullUnexpectedNativeText();
       this.syncRunButtonPresentation();
     }, 500);
+  }
+
+  /**
+   * If AI Studio programmatically populates the hidden native textarea while we are NOT sending
+   * (for example when the user clicks "Inline media" on a pasted-text attachment chip or clicks
+   * a zero-state suggestion card), move that text seamlessly into the isolated user composer.
+   */
+  private pullUnexpectedNativeText(): void {
+    if (this.isSending) return;
+    const nativeTa = this.getNativeTextarea();
+    const userTa = this.getUserTextarea();
+    if (!nativeTa || !userTa || !nativeTa.value) return;
+
+    const incoming = nativeTa.value;
+    setNativeTextareaValue(nativeTa, '');
+    userTa.value = userTa.value ? `${userTa.value}\n\n${incoming}` : incoming;
+    this.savedDraft = userTa.value;
+    this.syncUserTextareaHeight(userTa);
+    this.syncCanSendAttr(userTa);
   }
 
   private setupGlobalInterceptors(): void {
@@ -667,12 +729,16 @@ export class ComposerBridge {
       }
 
       const userTa = this.getUserTextarea();
+      const attState = promptAttachmentsBridge.getCachedState();
       const hasUserText = Boolean(userTa && userTa.value.trim().length > 0);
+      const hasUserAttachments = attState.count > 0;
 
-      if (hasUserText || this.isDictatingFn()) {
+      if (hasUserText || hasUserAttachments || this.isDictatingFn()) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        void this.handleUserSubmit();
+        if (!attState.hasPreparing) {
+          void this.handleUserSubmit();
+        }
       } else if (this.isToolsRunningFn()) {
         // Prevent accidental empty click while tools are executing
         e.preventDefault();
@@ -760,14 +826,10 @@ export class ComposerBridge {
         });
       }
 
-      // Allow file/image paste to bubble up to AI Studio's [msfilecopypaste],
-      // while keeping plain text paste isolated inside userTa.
-      userTa.addEventListener('paste', (e: ClipboardEvent) => {
-        const hasFiles = Boolean(e.clipboardData && e.clipboardData.files && e.clipboardData.files.length > 0);
-        if (!hasFiles) {
-          e.stopPropagation();
-        }
-      });
+      // Let paste events bubble up to AI Studio's [msFileCopyPaste] on `.prompt-box-container`
+      // so files, images, large pasted text (>25k chars -> Paste file attachment), Figma clipboard,
+      // Google Docs/Drive URLs, and YouTube URLs are all handled natively. For regular short text,
+      // [msFileCopyPaste] is a no-op and the browser pastes directly into `userTa`.
 
       userTa.addEventListener('input', (e: Event) => {
         e.stopPropagation();
@@ -804,6 +866,9 @@ export class ComposerBridge {
       host.id = BAR_HOST_ID;
       host.style.display = 'block';
       host.style.width = '100%';
+      // Prevent clicks inside the queue bar from bubbling to Angular's `.prompt-box-container` click-to-focus handler
+      host.addEventListener('click', (e: Event) => e.stopPropagation());
+      host.addEventListener('mousedown', (e: Event) => e.stopPropagation());
       promptBox.prepend(host);
       this.barHost = host;
       this.barShadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
@@ -832,7 +897,9 @@ export class ComposerBridge {
   private syncCanSendAttr(ta: HTMLTextAreaElement): void {
     const promptBox = ta.closest('.prompt-box-container');
     if (promptBox) {
-      const canSend = ta.value.trim().length > 0 || this.isDictatingFn();
+      const attState = promptAttachmentsBridge.getCachedState();
+      const hasContent = ta.value.trim().length > 0 || attState.count > 0 || this.isDictatingFn();
+      const canSend = hasContent && !attState.hasPreparing;
       if (canSend) {
         if (promptBox.getAttribute(CAN_SEND_ATTR) !== 'true') {
           promptBox.setAttribute(CAN_SEND_ATTR, 'true');
@@ -854,8 +921,15 @@ export class ComposerBridge {
       await this.beforeUserSubmitHook();
     }
 
+    const attState = await promptAttachmentsBridge.refreshState();
     const text = userTa.value.trim();
-    if (!text) return;
+    const hasAttachments = attState.count > 0;
+    if (!text && !hasAttachments) return;
+    if (attState.hasPreparing) {
+      logger.debug('Attachments are still preparing; deferring submit until ready');
+      this.syncCanSendAttr(userTa);
+      return;
+    }
 
     const queuesOn = useUIStore.getState().messageQueuesEnabled;
 
@@ -863,6 +937,19 @@ export class ComposerBridge {
       if (!queuesOn) {
         // Message queues disabled: do not queue or clear the user's draft while busy
         return;
+      }
+
+      let attachmentStashId: string | null = null;
+      let queuedAttachments: QueuedAttachmentSummary[] = [];
+
+      if (hasAttachments) {
+        const detached = await promptAttachmentsBridge.detachCurrent();
+        if (!detached.ok) {
+          logger.warn('Could not detach prompt attachments while queueing; keeping draft intact');
+          return;
+        }
+        attachmentStashId = detached.stashId;
+        queuedAttachments = detached.items;
       }
 
       userTa.value = '';
@@ -873,11 +960,25 @@ export class ComposerBridge {
       this.queuedMessages.push({
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         text,
+        attachments: queuedAttachments,
+        attachmentStashId,
         createdAt: Date.now(),
       });
       this.renderBar();
-      logger.debug(`Queued user message while system busy (queue length: ${this.queuedMessages.length})`);
+      logger.debug(
+        `Queued user message while system busy (queue length: ${this.queuedMessages.length}, attachments: ${queuedAttachments.length})`,
+      );
       return;
+    }
+
+    // Immediate send: detach current attachments (when bridge is ready) so the prompt box
+    // clears immediately and stays isolated while systemInstructionsService / transport run.
+    let immediateStashId: string | null = null;
+    if (hasAttachments && attState.ready) {
+      const detached = await promptAttachmentsBridge.detachCurrent();
+      if (detached.ok) {
+        immediateStashId = detached.stashId;
+      }
     }
 
     // Clear user composer immediately so the user can keep typing their next message
@@ -889,17 +990,28 @@ export class ComposerBridge {
     // Ensure MCP System Instructions are synced before first user message
     await systemInstructionsService.syncIfNeeded();
 
-    const sent = await this.enqueueTransportSend(text, { isSystem: false });
+    const sent = await this.enqueueTransportSend(text, {
+      isSystem: false,
+      attachmentStashId: immediateStashId,
+    });
     if (!sent) {
-      // Restore draft if submission failed
-      userTa.value = userTa.value ? `${text}\n${userTa.value}` : text;
-      this.savedDraft = userTa.value;
-      this.syncUserTextareaHeight(userTa);
+      // Restore both draft text and any stashed attachments if submission failed
+      if (text) {
+        userTa.value = userTa.value ? `${text}\n${userTa.value}` : text;
+        this.savedDraft = userTa.value;
+        this.syncUserTextareaHeight(userTa);
+      }
+      if (immediateStashId) {
+        await promptAttachmentsBridge.restoreStash(immediateStashId, { mode: 'merge' });
+      }
       this.syncCanSendAttr(userTa);
     }
   }
 
-  private async sendViaNativeTransport(text: string, opts: { isSystem: boolean }): Promise<boolean> {
+  private async sendViaNativeTransport(
+    text: string,
+    opts: { isSystem: boolean; attachmentStashId?: string | null },
+  ): Promise<boolean> {
     const nativeTa = this.getNativeTextarea();
     if (!nativeTa) {
       logger.error('Native prompt textarea not found for transport send');
@@ -931,15 +1043,41 @@ export class ComposerBridge {
       }
     };
 
+    const messageStashId = opts.attachmentStashId ?? null;
+    let draftStashId: string | null = null;
+    let loadedMessageAttachments = false;
+
     this.isSending = true;
     this.syncRunButtonPresentation();
     try {
+      // Isolate any draft attachments currently sitting in AI Studio's prompt box so neither
+      // `<function_result>` system turns nor flushed queued messages swallow the user's draft.
+      const preState = await promptAttachmentsBridge.refreshState();
+      if (preState.ready && preState.count > 0) {
+        const stashedDraft = await promptAttachmentsBridge.detachCurrent();
+        if (stashedDraft.ok && stashedDraft.stashId) {
+          draftStashId = stashedDraft.stashId;
+        }
+      }
+
+      if (messageStashId) {
+        const ok = await promptAttachmentsBridge.restoreStash(messageStashId, {
+          mode: 'replace',
+          keepStash: true,
+        });
+        if (!ok) {
+          logger.error(`Failed to restore stashed attachments (${messageStashId}) for send`);
+          return false;
+        }
+        loadedMessageAttachments = true;
+      }
+
       setNativeTextareaValue(nativeTa, text);
 
       // Wait for Angular to enable the Run button (`aria-disabled !== "true"`)
       const btnStart = Date.now();
       let runBtn = this.getRunButton();
-      while (Date.now() - btnStart < 2000) {
+      while (Date.now() - btnStart < 2500) {
         runBtn = this.getRunButton();
         if (runBtn && !runBtn.disabled && runBtn.getAttribute('aria-disabled') !== 'true') {
           break;
@@ -948,8 +1086,11 @@ export class ComposerBridge {
       }
 
       if (!runBtn || runBtn.disabled || runBtn.getAttribute('aria-disabled') === 'true') {
-        logger.error('Run button did not become enabled after setting native textarea value');
+        logger.error('Run button did not become enabled after setting native transport payload');
         setNativeTextareaValue(nativeTa, '');
+        if (loadedMessageAttachments) {
+          await promptAttachmentsBridge.clearCurrent();
+        }
         return false;
       }
 
@@ -963,11 +1104,29 @@ export class ComposerBridge {
       // Immediately reclaim focus in the same tick if runBtn.click() shifted focus
       restoreUserFocusIfStolen(focusedBeforeClick);
 
-      logger.debug(`Submitted ${opts.isSystem ? 'system tool-result' : 'user'} message (${text.length} chars)`);
+      logger.debug(
+        `Submitted ${opts.isSystem ? 'system tool-result' : 'user'} message (${text.length} chars${messageStashId ? ', with attachments' : ''})`,
+      );
 
-      // Give Angular a moment to clear native textarea & transition Run -> Stop
-      await sleep(220);
+      // Wait until AI Studio consumes the prompt & calls reset() (typically ~20-80ms)
+      const consumeStart = Date.now();
+      while (Date.now() - consumeStart < 320) {
+        await sleep(25);
+        const curAttCount = promptAttachmentsBridge.getCachedState().count;
+        if (this.isModelGenerating() || (nativeTa.value === '' && curAttCount === 0)) {
+          break;
+        }
+      }
+      // Small settle buffer when no draft attachments need urgent restoration
+      if (!draftStashId) {
+        await sleep(120);
+      }
       restoreUserFocusIfStolen(focusedBeforeClick);
+
+      // Message was consumed — discard its stash now
+      if (messageStashId) {
+        void promptAttachmentsBridge.discardStash(messageStashId);
+      }
 
       // Emit event so orchestrator knows a turn was just submitted
       window.dispatchEvent(new CustomEvent('mcp:prompt-submitted', { detail: { isSystem: opts.isSystem } }));
@@ -977,9 +1136,56 @@ export class ComposerBridge {
       logger.error('Error during native transport send:', error);
       return false;
     } finally {
+      // Always restore the user's draft attachments (merging with anything newly added)
+      if (draftStashId) {
+        await promptAttachmentsBridge.restoreStash(draftStashId, { mode: 'merge' });
+      }
       this.isSending = false;
-      this.syncRunButtonPresentation();
+      this.syncCanSendState();
     }
+  }
+
+  private createAttachmentIconSvg(kind: AttachmentKind, isPastedText?: boolean): SVGSVGElement {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const add = (tag: string, attrs: Record<string, string>) => {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      svg.appendChild(el);
+    };
+
+    if (kind === 'IMAGE') {
+      add('rect', { x: '3', y: '3', width: '18', height: '18', rx: '2', ry: '2' });
+      add('circle', { cx: '8.5', cy: '8.5', r: '1.5' });
+      add('polyline', { points: '21 15 16 10 5 21' });
+    } else if (kind === 'VIDEO' || kind === 'YOUTUBE') {
+      add('rect', { x: '2', y: '4', width: '20', height: '16', rx: '2', ry: '2' });
+      add('polygon', { points: '10 9 15 12 10 15 10 9', fill: 'currentColor', stroke: 'none' });
+    } else if (kind === 'AUDIO') {
+      add('path', { d: 'M9 18V5l12-2v13' });
+      add('circle', { cx: '6', cy: '18', r: '3' });
+      add('circle', { cx: '18', cy: '16', r: '3' });
+    } else if (isPastedText) {
+      add('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' });
+      add('polyline', { points: '14 2 14 8 20 8' });
+      add('line', { x1: '8', y1: '13', x2: '16', y2: '13' });
+      add('line', { x1: '8', y1: '17', x2: '13', y2: '17' });
+    } else {
+      add('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' });
+      add('polyline', { points: '14 2 14 8 20 8' });
+    }
+
+    return svg;
   }
 
   private renderBar(): void {
@@ -994,38 +1200,70 @@ export class ComposerBridge {
     }
 
     const dark = isDarkModeActive();
-    const bg = dark ? '#25262a' : '#f4f6f9';
-    const border = dark ? '#3c3f46' : '#dfe3ea';
-    const textPrimary = dark ? '#e8eaed' : '#1f2328';
-    const accent = dark ? '#8ab4f8' : '#1a73e8';
-    const danger = dark ? '#f28b82' : '#d93025';
-    const btnBg = dark ? '#32353b' : '#ffffff';
-    const btnHover = dark ? '#3e424a' : '#e8eef7';
+    const rowBg = dark
+      ? 'var(--color-v3-surface-container, #1f1f1f)'
+      : 'var(--v4-bg-subtle, #f2f2f2)';
+    const rowBorder = dark
+      ? 'var(--color-v3-outline, #333333)'
+      : 'var(--color-v3-outline-var, rgba(28, 28, 28, 0.08))';
+    const textPrimary = dark
+      ? 'var(--color-v3-text, #d4d4d4)'
+      : 'var(--color-v3-text, #1c1c1c)';
+    const textMuted = dark
+      ? 'var(--color-v3-text-var, #8c8c8c)'
+      : 'var(--color-v3-text-var, rgba(28, 28, 28, 0.68))';
+    const tagBg = dark
+      ? 'var(--color-v3-surface-container-highest, #2a2a2a)'
+      : 'rgba(28, 28, 28, 0.06)';
+    const danger = 'var(--color-v3-accent-3, #d73a49)';
+    const btnHover = dark
+      ? 'var(--color-v3-button-container, #323232)'
+      : 'var(--color-v3-button-container-high, #eaeaea)';
+    const chipBg = dark
+      ? 'var(--color-v3-surface-container-high, #252525)'
+      : 'var(--color-v3-surface-container, #ffffff)';
+    const chipBorder = dark
+      ? 'var(--color-v3-outline-var, #2e2e2e)'
+      : 'var(--color-v3-outline-var, rgba(28, 28, 28, 0.08))';
+    const chipThumbBg = dark
+      ? 'var(--color-v3-surface-container-highest, #2f2f2f)'
+      : 'var(--color-v3-surface-container-highest, #f0f0f0)';
 
     const root = document.createElement('div');
     root.className = 'bar-stack';
 
     const style = document.createElement('style');
     style.textContent = `
-      :host { display: block; font-family: Inter, 'Google Sans', Roboto, sans-serif; }
+      :host {
+        display: block;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
       .bar-stack {
         display: flex;
         flex-direction: column;
         gap: 6px;
-        margin-bottom: 8px;
+        margin-bottom: 10px;
       }
       .bar-row {
         display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 7px 8px 7px 10px;
+        border-radius: 10px;
+        background: ${rowBg};
+        border: 1px solid ${rowBorder};
+        color: ${textPrimary};
+        font-size: 13px;
+        line-height: 18px;
+        box-sizing: border-box;
+      }
+      .bar-main {
+        display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
-        padding: 6px 10px;
-        border-radius: 10px;
-        background: ${bg};
-        border: 1px solid ${border};
-        color: ${textPrimary};
-        font-size: 12px;
-        line-height: 1.35;
+        gap: 8px;
+        min-height: 24px;
       }
       .bar-left {
         display: flex;
@@ -1035,14 +1273,23 @@ export class ComposerBridge {
         flex: 1;
       }
       .badge {
-        font-size: 10px;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        padding: 2px 6px;
-        border-radius: 999px;
-        background: ${dark ? 'rgba(138, 180, 248, 0.16)' : 'rgba(26, 115, 232, 0.12)'};
-        color: ${accent};
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.01em;
+        padding: 2px 7px 2px 5px;
+        border-radius: 6px;
+        background: ${tagBg};
+        color: ${textMuted};
+        flex-shrink: 0;
+        user-select: none;
+      }
+      .badge svg {
+        width: 12px;
+        height: 12px;
+        opacity: 0.85;
         flex-shrink: 0;
       }
       .preview {
@@ -1050,46 +1297,148 @@ export class ComposerBridge {
         text-overflow: ellipsis;
         white-space: nowrap;
         color: ${textPrimary};
+        font-size: 13px;
         flex: 1;
+      }
+      .preview.muted {
+        color: ${textMuted};
       }
       .actions {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 2px;
         flex-shrink: 0;
       }
       button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
         font-family: inherit;
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 500;
-        padding: 3px 8px;
-        border-radius: 6px;
-        border: 1px solid ${border};
-        background: ${btnBg};
-        color: ${textPrimary};
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: ${textMuted};
         cursor: pointer;
-        transition: background 0.15s ease;
+        transition: background-color 150ms ease, color 150ms ease;
       }
-      button:hover { background: ${btnHover}; }
-      button.danger { color: ${danger}; }
+      button:hover,
+      button:focus-visible {
+        background: ${btnHover};
+        color: ${textPrimary};
+        outline: none;
+      }
+      button.danger:hover,
+      button.danger:focus-visible {
+        color: ${danger};
+      }
+      .att-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+      .att-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 220px;
+        height: 28px;
+        padding: 3px 8px 3px 4px;
+        border-radius: 8px;
+        background: ${chipBg};
+        border: 1px solid ${chipBorder};
+        color: ${textPrimary};
+        font-size: 12px;
+        line-height: 1;
+        box-sizing: border-box;
+      }
+      .att-chip.has-error {
+        border-color: ${danger};
+      }
+      .att-thumb {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        background: ${chipThumbBg};
+        color: ${textMuted};
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        flex-shrink: 0;
+      }
+      .att-thumb.youtube {
+        color: ${danger};
+      }
+      .att-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .att-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+        flex: 1;
+      }
+      .att-meta {
+        font-size: 11px;
+        color: ${textMuted};
+        flex-shrink: 0;
+      }
     `;
 
     for (const item of this.queuedMessages) {
       const row = document.createElement('div');
       row.className = 'bar-row';
 
+      const main = document.createElement('div');
+      main.className = 'bar-main';
+
       const left = document.createElement('div');
       left.className = 'bar-left';
 
       const badge = document.createElement('span');
       badge.className = 'badge';
-      badge.textContent = 'Queued';
+      const clockIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      clockIcon.setAttribute('viewBox', '0 0 24 24');
+      clockIcon.setAttribute('fill', 'none');
+      clockIcon.setAttribute('stroke', 'currentColor');
+      clockIcon.setAttribute('stroke-width', '2');
+      clockIcon.setAttribute('stroke-linecap', 'round');
+      clockIcon.setAttribute('stroke-linejoin', 'round');
+      clockIcon.setAttribute('aria-hidden', 'true');
+      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circle.setAttribute('cx', '12');
+      circle.setAttribute('cy', '12');
+      circle.setAttribute('r', '9');
+      const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      poly.setAttribute('points', '12 7 12 12 15 14');
+      clockIcon.appendChild(circle);
+      clockIcon.appendChild(poly);
+      badge.appendChild(clockIcon);
+      const badgeLabel = document.createElement('span');
+      badgeLabel.textContent = 'Queued';
+      badge.appendChild(badgeLabel);
       left.appendChild(badge);
 
       const preview = document.createElement('span');
       preview.className = 'preview';
-      preview.textContent = item.text.replace(/\s+/g, ' ');
-      preview.title = item.text;
+      if (item.text) {
+        preview.textContent = item.text.replace(/\s+/g, ' ');
+        preview.title = item.text;
+      } else {
+        preview.classList.add('muted');
+        const count = item.attachments.length;
+        preview.textContent = count === 1 ? '1 attachment' : `${count} attachments`;
+      }
       left.appendChild(preview);
 
       const actions = document.createElement('div');
@@ -1101,13 +1450,22 @@ export class ComposerBridge {
       editBtn.onclick = () => {
         this.queuedMessages = this.queuedMessages.filter(m => m.id !== item.id);
         this.renderBar();
+
         const ta = this.getUserTextarea();
         if (ta) {
-          ta.value = ta.value ? `${item.text}\n${ta.value}` : item.text;
-          this.savedDraft = ta.value;
-          this.syncUserTextareaHeight(ta);
+          if (item.text) {
+            ta.value = ta.value ? `${item.text}\n${ta.value}` : item.text;
+            this.savedDraft = ta.value;
+            this.syncUserTextareaHeight(ta);
+          }
           this.syncCanSendAttr(ta);
           ta.focus();
+        }
+
+        if (item.attachmentStashId) {
+          void promptAttachmentsBridge.restoreStash(item.attachmentStashId, { mode: 'merge' }).then(() => {
+            this.syncCanSendState();
+          });
         }
       };
 
@@ -1118,12 +1476,67 @@ export class ComposerBridge {
       cancelBtn.onclick = () => {
         this.queuedMessages = this.queuedMessages.filter(m => m.id !== item.id);
         this.renderBar();
+        if (item.attachmentStashId) {
+          void promptAttachmentsBridge.discardStash(item.attachmentStashId);
+        }
       };
 
       actions.appendChild(editBtn);
       actions.appendChild(cancelBtn);
-      row.appendChild(left);
-      row.appendChild(actions);
+      main.appendChild(left);
+      main.appendChild(actions);
+      row.appendChild(main);
+
+      if (item.attachments.length > 0) {
+        const strip = document.createElement('div');
+        strip.className = 'att-strip';
+
+        for (const att of item.attachments) {
+          const chip = document.createElement('div');
+          chip.className = att.hasError ? 'att-chip has-error' : 'att-chip';
+          const tooltipParts = [att.name];
+          if (att.duration) tooltipParts.push(att.duration);
+          if (att.tokenText) tooltipParts.push(att.tokenText);
+          else if (typeof att.tokenCount === 'number' && att.tokenCount > 0) {
+            tooltipParts.push(`${att.tokenCount} tokens`);
+          }
+          if (att.errorMessage) tooltipParts.push(att.errorMessage);
+          chip.title = tooltipParts.join(' · ');
+
+          const thumb = document.createElement('span');
+          thumb.className = att.kind === 'YOUTUBE' ? 'att-thumb youtube' : 'att-thumb';
+          if (att.thumbnailUrl) {
+            const img = document.createElement('img');
+            img.src = att.thumbnailUrl;
+            img.alt = att.name;
+            img.onerror = () => {
+              thumb.innerHTML = '';
+              thumb.appendChild(this.createAttachmentIconSvg(att.kind, att.isPastedText));
+            };
+            thumb.appendChild(img);
+          } else {
+            thumb.appendChild(this.createAttachmentIconSvg(att.kind, att.isPastedText));
+          }
+          chip.appendChild(thumb);
+
+          const nameEl = document.createElement('span');
+          nameEl.className = 'att-name';
+          nameEl.textContent = att.name;
+          chip.appendChild(nameEl);
+
+          if (att.duration) {
+            const metaEl = document.createElement('span');
+            metaEl.className = 'att-meta';
+            metaEl.textContent = att.duration;
+            chip.appendChild(metaEl);
+          }
+
+          strip.appendChild(chip);
+        }
+
+        row.appendChild(strip);
+      }
+
       root.appendChild(row);
     }
 

@@ -7,6 +7,7 @@ import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
 import { useUIStore } from '../stores/ui.store';
 import { composerBridge } from '../services/composer-bridge';
+import { promptAttachmentsBridge } from '../services/prompt-attachments-bridge';
 import { customSttService } from '../services/custom-stt.service';
 import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
 import { networkResponseStore } from '../services/network-response-store';
@@ -285,6 +286,7 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           isModelGenerating: composerBridge.isModelGenerating(),
           isRunningTools: toolTurnOrchestrator.isRunningTools(),
           queuedMessages: composerBridge.getQueuedMessages(),
+          attachments: await promptAttachmentsBridge.refreshState(),
         },
       };
     }
