@@ -9,6 +9,8 @@ A Manifest V3 browser extension for Chrome and Firefox that brings MCP and power
 
 > The MCP engine is based on [**MCP-SuperAssistant**](https://github.com/srbhptl39/MCP-SuperAssistant) by Saurabh Patel – big thanks to him for building it
 
+![AIStudioEnhancer in Google AI Studio](assets/showcase.png)
+
 ---
 
 ## Features
