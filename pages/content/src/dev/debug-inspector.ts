@@ -313,6 +313,13 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
       return { ok, runSettingsOpen: Boolean(document.querySelector('ms-prompt-run-settings')) };
     }
 
+    // Dev-only: patch persisted UI settings, e.g. {"toolCallTimeoutSec": 5}.
+    case 'set-ui': {
+      useUIStore.setState(params as Partial<ReturnType<typeof useUIStore.getState>>);
+      const st = useUIStore.getState();
+      return { toolCallTimeoutSec: st.toolCallTimeoutSec, mcpUnreachableTimeoutSec: st.mcpUnreachableTimeoutSec };
+    }
+
     case 'mcp-reconnect': {
       const ok = await mcpClient.forceReconnect();
       return { ok, status: useConnectionStore.getState().status, tools: useToolStore.getState().availableTools.length };
