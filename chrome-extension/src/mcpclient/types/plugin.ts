@@ -29,8 +29,18 @@ export interface ITransportPlugin {
   isHealthy(): Promise<boolean>;
   
   // Tool operations
-  callTool(client: Client, toolName: string, args: any): Promise<any>;
+  callTool(client: Client, toolName: string, args: any, options?: ToolCallOptions): Promise<any>;
   getPrimitives(client: Client): Promise<any[]>;
+}
+
+export interface ToolCallOptions {
+  /** Per-call timeout (user setting "Tool call timeout"); resets while the server reports progress. */
+  timeoutMs?: number;
+}
+
+/** SDK request options for a tool call (undefined keeps the SDK default of 60s). */
+export function toRequestOptions(options?: ToolCallOptions) {
+  return options?.timeoutMs ? { timeout: options.timeoutMs, resetTimeoutOnProgress: true } : undefined;
 }
 
 export interface PluginEvents {

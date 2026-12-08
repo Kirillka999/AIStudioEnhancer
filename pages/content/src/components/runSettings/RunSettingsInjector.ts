@@ -5,14 +5,16 @@ import { injectRunSettingsStyles, removeRunSettingsStyles } from './styles';
 import { RunSettingsSection } from './RunSettingsSection';
 import { McpSettingsModal } from './McpSettingsModal';
 import { CustomSttModal } from './CustomSttModal';
+import { SettingsModal } from './SettingsModal';
 import { customSttService } from '../../services/custom-stt.service';
+import { getRunSettingsHost } from '../../aistudio/dom';
 
 const logger = createLogger('RunSettingsUI');
 
 const SECTION_ID = 'aistudio-enhancer-run-settings';
 const MODAL_ROOT_ID = 'aistudio-enhancer-modal-root';
 
-type ActiveModal = 'mcp' | 'stt' | null;
+type ActiveModal = 'mcp' | 'stt' | 'settings' | null;
 
 class RunSettingsUiService {
   private static instance: RunSettingsUiService | null = null;
@@ -90,6 +92,12 @@ class RunSettingsUiService {
     this.renderModal();
   }
 
+  public openSettingsModal(): void {
+    this.activeModal = 'settings';
+    this.ensureModalMounted();
+    this.renderModal();
+  }
+
   public closeModal(): void {
     this.activeModal = null;
     this.renderModal();
@@ -110,10 +118,7 @@ class RunSettingsUiService {
   }
 
   private findRunSettingsTarget(): Element | null {
-    return (
-      document.querySelector('ms-right-side-panel ms-prompt-run-settings') ||
-      document.querySelector('ms-prompt-run-settings')
-    );
+    return getRunSettingsHost();
   }
 
   private ensureSectionMounted(): void {
@@ -152,6 +157,7 @@ class RunSettingsUiService {
       React.createElement(RunSettingsSection, {
         onOpenMcpModal: () => this.openModal(),
         onOpenSttModal: () => this.openSttModal(),
+        onOpenSettingsModal: () => this.openSettingsModal(),
       }),
     );
 
@@ -206,6 +212,10 @@ class RunSettingsUiService {
         }),
         React.createElement(CustomSttModal, {
           open: this.activeModal === 'stt',
+          onClose: () => this.closeModal(),
+        }),
+        React.createElement(SettingsModal, {
+          open: this.activeModal === 'settings',
           onClose: () => this.closeModal(),
         }),
       ),

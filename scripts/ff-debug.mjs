@@ -7,6 +7,7 @@
  *   node scripts/ff-debug.mjs tabs
  *   node scripts/ff-debug.mjs state
  *   node scripts/ff-debug.mjs logs
+ *   node scripts/ff-debug.mjs health        # AI Studio compatibility probes + Markdown report
  *   node scripts/ff-debug.mjs tree "main" 4
  *   node scripts/ff-debug.mjs query "textarea, button" 20
  *   node scripts/ff-debug.mjs html ".prompt-box-container"
@@ -99,6 +100,12 @@ async function main() {
       },
     });
     console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
+    return;
+  }
+
+  if (command === 'health') {
+    const result = await postCmd({ action: 'health' });
+    console.log(result.report);
     return;
   }
 

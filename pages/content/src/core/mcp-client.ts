@@ -1,10 +1,10 @@
 import { contextBridge } from './context-bridge';
 import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
+import { useUIStore } from '../stores/ui.store';
 import { eventBus } from '../events/event-bus';
 import type { ServerConfig, ConnectionStatus } from '../types/stores';
 import { logMessage } from '../utils/helpers';
-import { pluginRegistry } from '../plugins';
 import { META_TOOLS, runMetaTool } from './metaTools';
 
 // Wording that marks a tool error as an argument/validation failure worth
@@ -400,7 +400,9 @@ class McpClient {
 
     logMessage(`[McpClient] Calling tool: ${toolName} with args: ${JSON.stringify(args)}`);
 
-    const adapterName = pluginRegistry.getActivePlugin()?.name || 'unknown';
+    const adapterName = 'aistudio';
+    // User setting; the background applies it to the MCP request, and we wait a little longer for the reply.
+    const timeoutMs = useUIStore.getState().toolCallTimeoutSec * 1000;
 
     // Generate execution ID for tracking
     const executionId = useToolStore.getState().startToolExecution(toolName, args);
@@ -409,8 +411,8 @@ class McpClient {
       const result = await contextBridge.sendMessage(
         'background',
         'mcp:call-tool',
-        { toolName, args, adapterName }, // Pass adapter name to background
-        { timeout: 30_000 }
+        { toolName, args, adapterName, timeoutMs },
+        { timeout: timeoutMs + 5_000 }
       );
 
       logMessage(`[McpClient] Tool call successful: ${toolName}`);

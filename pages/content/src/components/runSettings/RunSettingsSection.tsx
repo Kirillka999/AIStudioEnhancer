@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { useMCPState } from '../../hooks';
 import { useUIStore } from '../../stores/ui.store';
 import { SlideSwitch } from './SlideSwitch';
+import { DiagnosticsRow } from './DiagnosticsRow';
 
 interface RunSettingsSectionProps {
   onOpenMcpModal: () => void;
   onOpenSttModal: () => void;
+  onOpenSettingsModal: () => void;
 }
 
 const COLLAPSE_STORAGE_KEY = 'aiStudioEnhancer.runSettingsCollapsed';
@@ -19,7 +21,7 @@ function loadCollapsedState(): boolean {
   }
 }
 
-export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMcpModal, onOpenSttModal }) => {
+export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMcpModal, onOpenSttModal, onOpenSettingsModal }) => {
   const { mcpEnabled, setMCPEnabled } = useMCPState();
   const messageQueuesEnabled = useUIStore(s => s.messageQueuesEnabled);
   const setMessageQueuesEnabled = useUIStore(s => s.setMessageQueuesEnabled);
@@ -157,6 +159,24 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMc
               />
             </div>
           </div>
+
+          <div className="ase-setting-row">
+            <div className="ase-setting-label-wrap">
+              <p className="ase-setting-label">Settings</p>
+            </div>
+            <div className="ase-setting-actions">
+              <button
+                type="button"
+                className="ase-edit-btn"
+                aria-label="Open AIStudioEnhancer settings"
+                onClick={onOpenSettingsModal}>
+                Edit
+              </button>
+            </div>
+          </div>
+
+          {/* Full diagnostics live in Settings; here only a failing check is surfaced. */}
+          <DiagnosticsRow onlyWhenFailing />
         </>
       )}
     </>

@@ -610,13 +610,18 @@ async function handleMcpMessage(
 
     switch (messageType) {
       case 'mcp:call-tool': {
-        const { toolName, args, adapterName } = payload as CallToolRequest & { adapterName?: string };
+        const { toolName, args, adapterName, timeoutMs } = payload as CallToolRequest & {
+          adapterName?: string;
+          timeoutMs?: number;
+        };
         if (!toolName) {
           throw new Error('Tool name is required');
         }
 
         logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
-        result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName);
+        result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName, undefined, {
+          timeoutMs: typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : undefined,
+        });
         logger.debug(`Tool call completed: ${toolName}`);
         break;
       }

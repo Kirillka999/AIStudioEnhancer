@@ -259,11 +259,7 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
               {statusLabel}
             </span>
           </div>
-          <button
-            type="button"
-            className="ase-icon-btn"
-            aria-label="Close MCP settings"
-            onClick={onClose}>
+          <button type="button" className="ase-icon-btn" aria-label="Close MCP settings" onClick={onClose}>
             <span className="material-symbols-outlined notranslate" aria-hidden="true">
               close
             </span>
@@ -420,9 +416,7 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
 
                 return (
                   <div key={serverName} className="ase-server-card">
-                    <div
-                      className="ase-server-header"
-                      onClick={() => toggleServerExpand(serverName)}>
+                    <div className="ase-server-header" onClick={() => toggleServerExpand(serverName)}>
                       <div className="ase-server-header-left">
                         <span
                           className={`material-symbols-outlined notranslate ase-chevron${isExpanded ? ' ase-chevron--expanded' : ''}`}
@@ -458,9 +452,7 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
                             <div
                               key={tool.name}
                               className={`ase-tool-item${enabled ? '' : ' ase-tool-item--disabled'}`}>
-                              <div
-                                className="ase-tool-row"
-                                onClick={() => toggleToolExpand(tool.name)}>
+                              <div className="ase-tool-row" onClick={() => toggleToolExpand(tool.name)}>
                                 <div className="ase-tool-info">
                                   <div className="ase-tool-name" title={tool.name}>
                                     {tool.displayName}
@@ -484,9 +476,7 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
 
                               {expanded && (
                                 <div className="ase-tool-details">
-                                  {tool.description && (
-                                    <p className="ase-tool-details-desc">{tool.description}</p>
-                                  )}
+                                  {tool.description && <p className="ase-tool-details-desc">{tool.description}</p>}
                                   <div className="ase-schema-label">Input schema</div>
                                   <pre className="ase-schema-pre">{formatSchema(tool)}</pre>
                                 </div>
@@ -511,10 +501,7 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
             ) : (
               <>
                 <span>MCP is disabled for this chat.</span>
-                <button
-                  type="button"
-                  className="ase-text-btn"
-                  onClick={() => setMCPEnabled(true, 'modal-enable-link')}>
+                <button type="button" className="ase-text-btn" onClick={() => setMCPEnabled(true, 'modal-enable-link')}>
                   Enable MCP
                 </button>
               </>

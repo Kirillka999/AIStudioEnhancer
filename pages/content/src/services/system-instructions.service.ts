@@ -14,7 +14,17 @@ import { useUIStore } from '../stores/ui.store';
 import { useToolStore } from '../stores/tool.store';
 import { generateInstructionsCompact } from './instruction-generator-compact';
 import { generateInstructionsJson } from './instruction-generator-json';
-import { isNewChatToSavedPromptTransition, isSamePathname } from '../utils/aistudio-url';
+import {
+  AISTUDIO,
+  findCloseRunSettingsButton,
+  findOpenRunSettingsButton,
+  getDialogCloseButton,
+  getSystemInstructionsCard,
+  getSystemInstructionsTextarea,
+  isOnChatPage,
+} from '../aistudio/dom';
+import { chatNavigation } from '../aistudio/navigation';
+import { health, htmlSnippet } from '../aistudio/health';
 
 const logger = createLogger('SystemInstructionsService');
 
@@ -73,10 +83,7 @@ export class SystemInstructionsService {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeUI: (() => void) | null = null;
   private unsubscribeTools: (() => void) | null = null;
-  private urlPollTimer: ReturnType<typeof setInterval> | null = null;
-  private lastUrl = '';
-  private anchorTurnEl: HTMLElement | null = null;
-  private navVerifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private navigationUnsubscribers: Array<() => void> = [];
 
   static getInstance(): SystemInstructionsService {
     if (!SystemInstructionsService.instance) {
@@ -90,9 +97,10 @@ export class SystemInstructionsService {
     const style = document.createElement('style');
     style.id = HIDE_STYLE_ID;
     style.textContent = `
-      html.${HIDE_OVERLAY_CLASS} .cdk-overlay-container,
-      html.${HIDE_OVERLAY_CLASS} .cdk-overlay-backdrop,
-      html.${HIDE_OVERLAY_CLASS} mat-dialog-container {
+      ${AISTUDIO.overlayLayers.sel
+        .split(', ')
+        .map(sel => `html.${HIDE_OVERLAY_CLASS} ${sel}`)
+        .join(',\n      ')} {
         opacity: 0 !important;
         pointer-events: none !important;
         transition: none !important;
@@ -130,7 +138,6 @@ export class SystemInstructionsService {
     if (this.isInitialized) return;
     this.isInitialized = true;
     this.ensureHideStyleInjected();
-    this.lastUrl = window.location.href;
 
     this.unsubscribeUI = useUIStore.subscribe((state, prevState) => {
       if (state.mcpEnabled !== prevState.mcpEnabled) {
@@ -152,44 +159,18 @@ export class SystemInstructionsService {
       }
     });
 
-    // Detect SPA navigation (e.g. clicking "New chat" or switching prompts)
-    this.urlPollTimer = setInterval(() => {
-      if (!this.anchorTurnEl || !document.contains(this.anchorTurnEl)) {
-        this.anchorTurnEl = document.querySelector<HTMLElement>('ms-chat-turn');
-      }
-      const current = window.location.href;
-      if (current !== this.lastUrl) {
-        const prev = this.lastUrl;
-        this.lastUrl = current;
-        if (isSamePathname(prev, current)) {
-          return;
-        }
-        const currentAnchor =
-          this.anchorTurnEl && document.contains(this.anchorTurnEl)
-            ? this.anchorTurnEl
-            : document.querySelector<HTMLElement>('ms-chat-turn');
-        if (isNewChatToSavedPromptTransition(prev, current) && currentAnchor) {
-          // Carry over synced signature across Google Drive first-autosave of `new_chat`
-          const prevSig = this.lastSyncedSignatureByUrl.get(prev);
-          if (prevSig) {
-            this.lastSyncedSignatureByUrl.set(current, prevSig);
-          }
-          if (this.navVerifyTimer) clearTimeout(this.navVerifyTimer);
-          this.navVerifyTimer = setTimeout(() => {
-            this.navVerifyTimer = null;
-            if (!document.contains(currentAnchor)) {
-              this.anchorTurnEl = null;
-              this.lastSyncedSignatureByUrl.delete(current);
-              this.scheduleAutoSync(400);
-            }
-          }, 600);
-          return;
-        }
-        this.anchorTurnEl = null;
-        this.lastSyncedSignatureByUrl.delete(current);
+    this.navigationUnsubscribers = [
+      // Google Drive's first autosave of `new_chat` keeps the same chat: carry the synced signature over.
+      chatNavigation.onAutosave((prevUrl, url) => {
+        const prevSig = this.lastSyncedSignatureByUrl.get(prevUrl);
+        if (prevSig) this.lastSyncedSignatureByUrl.set(url, prevSig);
+      }),
+      // A different chat has its own System Instructions: re-sync once it has mounted.
+      chatNavigation.onChatChange((_prevUrl, url) => {
+        this.lastSyncedSignatureByUrl.delete(url);
         this.scheduleAutoSync(1000);
-      }
-    }, 1000);
+      }),
+    ];
 
     // Initial sync after AI Studio UI finishes mounting
     this.scheduleAutoSync(1500);
@@ -201,15 +182,8 @@ export class SystemInstructionsService {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
-    if (this.urlPollTimer) {
-      clearInterval(this.urlPollTimer);
-      this.urlPollTimer = null;
-    }
-    if (this.navVerifyTimer) {
-      clearTimeout(this.navVerifyTimer);
-      this.navVerifyTimer = null;
-    }
-    this.anchorTurnEl = null;
+    this.navigationUnsubscribers.forEach(fn => fn());
+    this.navigationUnsubscribers = [];
     this.unsubscribeUI?.();
     this.unsubscribeTools?.();
     this.unsubscribeUI = null;
@@ -270,48 +244,29 @@ export class SystemInstructionsService {
     return this.syncChain;
   }
 
-  private async waitForElement<T extends Element>(selector: string, timeoutMs = 1500): Promise<T | null> {
+  private async waitForElement<T extends Element>(find: () => T | null, timeoutMs = 1500): Promise<T | null> {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const el = document.querySelector<T>(selector);
+      const el = find();
       if (el) return el;
       await sleep(40);
     }
     return null;
   }
 
-  private async waitForElementGone(selector: string, timeoutMs = 1000): Promise<void> {
+  private async waitForElementGone(find: () => Element | null, timeoutMs = 1000): Promise<void> {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      if (!document.querySelector(selector)) return;
+      if (!find()) return;
       await sleep(40);
     }
-  }
-
-  private findOpenRunSettingsButton(): HTMLButtonElement | null {
-    const candidates = document.querySelectorAll<HTMLButtonElement>(
-      'button[aria-label*="run settings" i], button[aria-label*="Show run settings" i], button.runsettings-toggle-button',
-    );
-    for (const btn of candidates) {
-      const label = (btn.getAttribute('aria-label') || '').toLowerCase();
-      if (!label.includes('close')) return btn;
-    }
-    // Locale-independent fallback: button whose icon is `tune`
-    const icons = document.querySelectorAll<HTMLElement>('button .material-symbols-outlined');
-    for (const icon of icons) {
-      if (icon.textContent?.trim() === 'tune') {
-        const btn = icon.closest('button');
-        if (btn) return btn;
-      }
-    }
-    return null;
   }
 
   private async performDomSync(effectiveInstructions: string, urlKey: string, signature: string): Promise<boolean> {
     // Preserve user focus (e.g. if user is typing in our isolated composer)
     const prevActive = document.activeElement as HTMLElement | null;
 
-    const alreadyOpenTa = document.querySelector<HTMLTextAreaElement>('ms-system-instructions textarea');
+    const alreadyOpenTa = getSystemInstructionsTextarea();
     let openedDialog = false;
     let openedRightPanel = false;
 
@@ -319,19 +274,28 @@ export class SystemInstructionsService {
       let sysTa = alreadyOpenTa;
 
       if (!sysTa) {
-        let cardBtn = document.querySelector<HTMLButtonElement>('button[data-test-system-instructions-card]');
+        let cardBtn = getSystemInstructionsCard();
 
         if (!cardBtn) {
-          const openPanelBtn = this.findOpenRunSettingsButton();
+          const openPanelBtn = findOpenRunSettingsButton();
           if (openPanelBtn) {
             openPanelBtn.click();
             openedRightPanel = true;
-            cardBtn = await this.waitForElement<HTMLButtonElement>('button[data-test-system-instructions-card]', 1200);
+            cardBtn = await this.waitForElement(getSystemInstructionsCard, 1200);
           }
         }
 
         if (!cardBtn) {
           logger.debug('System instructions card button not present on current page');
+          if (isOnChatPage()) {
+            health.report(
+              'system-instructions-sync',
+              'fail',
+              openedRightPanel
+                ? 'Opened Run settings, but the System Instructions card button did not appear'
+                : 'Could not find the button that opens Run settings, nor the System Instructions card',
+            );
+          }
           return false;
         }
 
@@ -341,11 +305,17 @@ export class SystemInstructionsService {
 
         cardBtn.click();
         openedDialog = true;
-        sysTa = await this.waitForElement<HTMLTextAreaElement>('ms-system-instructions textarea', 1500);
+        sysTa = await this.waitForElement(getSystemInstructionsTextarea, 1500);
       }
 
       if (!sysTa) {
         logger.warn('System instructions textarea did not mount after clicking card');
+        health.report(
+          'system-instructions-sync',
+          'fail',
+          'Clicked the System Instructions card, but its textarea did not appear',
+          htmlSnippet(document.querySelector(AISTUDIO.dialog.sel)),
+        );
         return false;
       }
 
@@ -359,22 +329,22 @@ export class SystemInstructionsService {
       }
 
       this.lastSyncedSignatureByUrl.set(urlKey, signature);
+      health.report('system-instructions-sync', 'ok', 'Last sync succeeded');
 
       if (openedDialog) {
-        const closeBtn = document.querySelector<HTMLButtonElement>(
-          'mat-dialog-container button[data-test-close-button], mat-dialog-container button[mat-dialog-close]',
-        );
+        const closeBtn = getDialogCloseButton();
         if (closeBtn) {
           closeBtn.click();
-          await this.waitForElementGone('ms-system-instructions textarea', 900);
+          await this.waitForElementGone(getSystemInstructionsTextarea, 900);
+        } else {
+          health.report('system-instructions-sync', 'warn', 'Synced, but could not find the dialog close button');
         }
       }
 
       if (openedRightPanel) {
-        const closePanelBtn = document.querySelector<HTMLButtonElement>(
-          'ms-right-side-panel button[aria-label*="Close run settings" i]',
-        );
-        closePanelBtn?.click();
+        const closePanelBtn = findCloseRunSettingsButton();
+        if (closePanelBtn) closePanelBtn.click();
+        else logger.warn('Could not find the button to close the Run settings panel after syncing');
       }
 
       return true;

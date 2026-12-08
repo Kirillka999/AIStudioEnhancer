@@ -111,6 +111,18 @@ export const RUN_SETTINGS_CSS = `
   text-overflow: ellipsis;
 }
 
+.ase-diag-status {
+  margin: 0;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-v3-text-var, light-dark(rgba(28, 28, 28, 0.68), #8c8c8c));
+}
+
+.ase-diag-status--problem {
+  color: var(--color-v3-accent-3, #d73a49);
+}
+
 .ase-setting-actions {
   display: flex;
   align-items: center;
@@ -853,6 +865,54 @@ export const RUN_SETTINGS_CSS = `
 }
 
 /* Modal Footer */
+.ase-settings-section-title {
+  margin: 4px 0 8px;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--color-v3-text-var, light-dark(rgba(28, 28, 28, 0.68), #8c8c8c));
+}
+
+.ase-settings-section-title:not(:first-child) {
+  margin-top: 20px;
+}
+
+.ase-settings-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.ase-settings-field-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ase-settings-field-text .ase-form-help {
+  margin: 0;
+}
+
+.ase-settings-field-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 13px;
+  color: var(--color-v3-text, light-dark(#1c1c1c, #d4d4d4));
+}
+
+.ase-settings-field-control .ase-input {
+  width: 76px;
+  text-align: right;
+}
+
 .ase-modal-footer {
   display: flex;
   align-items: center;

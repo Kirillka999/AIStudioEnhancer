@@ -9,6 +9,7 @@
  */
 
 import { createLogger } from '@extension/shared/lib/logger';
+import { getPromptMediaCards, readPromptMediaCard } from '../aistudio/dom';
 
 const logger = createLogger('PromptAttachmentsBridge');
 
@@ -58,7 +59,7 @@ const EMPTY_STATE: PromptAttachmentsState = {
 };
 
 function readDomFallbackState(): PromptAttachmentsState {
-  const cards = Array.from(document.querySelectorAll<HTMLElement>('ms-prompt-box ms-prompt-media'));
+  const cards = getPromptMediaCards();
   if (cards.length === 0) {
     return { ...EMPTY_STATE };
   }
@@ -66,19 +67,8 @@ function readDomFallbackState(): PromptAttachmentsState {
   let hasPreparing = false;
   let hasError = false;
   const items: QueuedAttachmentSummary[] = cards.map((card, idx) => {
-    const name = card.querySelector('.name')?.textContent?.trim() || 'Attachment';
-    const imgSrc = card.querySelector<HTMLImageElement>('.preview-container img')?.getAttribute('src') || undefined;
-    const tokenText = card.querySelector('[data-test-id="token-count"]')?.textContent?.trim() || undefined;
-    const statusEl = card.querySelector('[data-test-id="status"]');
-    const errorEl = card.querySelector('.token-status-error, .prompt-media-item-container.has-error');
-
-    let kind: AttachmentKind = 'FILE';
-    if (card.querySelector('ms-prompt-image')) kind = 'IMAGE';
-    else if (card.querySelector('ms-prompt-video')) kind = 'VIDEO';
-    else if (card.querySelector('ms-prompt-audio')) kind = 'AUDIO';
-
-    const itemError = Boolean(errorEl);
-    const itemPreparing = Boolean(statusEl && !statusEl.classList.contains('token-status-error'));
+    const { name, thumbnailUrl: imgSrc, tokenText, kind, preparing: itemPreparing, error: itemError } =
+      readPromptMediaCard(card);
     if (itemPreparing) hasPreparing = true;
     if (itemError) hasError = true;
 

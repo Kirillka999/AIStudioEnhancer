@@ -1,4 +1,5 @@
 import type { FunctionCallRendererConfig } from './types';
+import { AISTUDIO } from '../../../aistudio/dom';
 
 /**
  * Default configuration for the function call renderer
@@ -30,11 +31,11 @@ export const DEFAULT_CONFIG: FunctionCallRendererConfig = {
   ],
   handleLanguageTags: true,
   maxLinesAfterLangTag: 3,
-  targetSelectors: ['pre', 'code'],
+  targetSelectors: ['pre'],
   enableDirectMonitoring: true,
-  streamingContainerSelectors: ['.pre', '.code'],
-  function_result_selector: [], // Empty by default, will be populated by website-specific configs
-  // streamingContainerSelectors: ['.message-content', '.chat-message', '.message-body', '.message'],
+  streamingContainerSelectors: ['.pre'],
+  // Scoped to the user turn: bare 'ms-text-chunk' also matches assistant chunks.
+  function_result_selector: [AISTUDIO.userTextChunk.sel],
   updateThrottle: 25,
   streamingMonitoringInterval: 100,
   largeContentThreshold: Number.MAX_SAFE_INTEGER,
@@ -49,59 +50,12 @@ export const DEFAULT_CONFIG: FunctionCallRendererConfig = {
   enableStalledStreamDetection: true,
   stalledStreamTimeout: 3000, // 3 seconds before marking a stream as stalled
   stalledStreamCheckInterval: 1000, // Check every 1 second
-  // CodeMirror content extraction
-  useCodeMirrorExtraction: false, // Default to false, enabled for specific sites
 };
-
-/**
- * Website-specific configuration overrides
- * Each entry contains a URL pattern to match and configuration overrides
- */
-export const WEBSITE_CONFIGS: Array<{
-  urlPattern: string | RegExp;
-  config: Partial<FunctionCallRendererConfig>;
-}> = [
-    {
-      // AI Studio specific configuration
-      urlPattern: 'aistudio',
-      config: {
-        targetSelectors: ['pre'],
-        streamingContainerSelectors: ['.pre'],
-        // Scoped to the user turn: bare 'ms-text-chunk' also matches assistant chunks.
-        function_result_selector: ['[data-turn-role="User"] ms-text-chunk'],
-      },
-    },
-  ];
-
-/**
- * Gets the appropriate configuration based on the current URL
- * @returns The merged configuration with website-specific overrides applied if applicable
- */
-export function getConfig(): FunctionCallRendererConfig {
-  const currentUrl = window.location.href;
-  let config = { ...DEFAULT_CONFIG };
-
-  // Check if any website-specific config applies
-  for (const siteConfig of WEBSITE_CONFIGS) {
-    const { urlPattern, config: overrides } = siteConfig;
-
-    // Check if URL matches the pattern
-    const matches = typeof urlPattern === 'string' ? currentUrl.includes(urlPattern) : urlPattern.test(currentUrl);
-
-    if (matches) {
-      // Apply overrides to the default config
-      config = { ...config, ...overrides };
-      break; // Use first matching config
-    }
-  }
-
-  return config;
-}
 
 /**
  * The active configuration - use this as the main config export
  */
-export const CONFIG = getConfig();
+export const CONFIG: FunctionCallRendererConfig = { ...DEFAULT_CONFIG };
 
 // Re-export the config interface and utility functions
 export type { FunctionCallRendererConfig };

@@ -15,14 +15,13 @@ import { createLogger } from '@extension/shared/lib/logger';
 import { useUIStore } from '../stores/ui.store';
 import { promptAttachmentsBridge } from './prompt-attachments-bridge';
 import { composerBridge } from './composer-bridge';
+import { getEnclosingTurn, getTurnRole, isThoughtTurn, QUOTE_DISALLOWED_ANCESTORS } from '../aistudio/dom';
 
 const logger = createLogger('QuoteSelectionService');
 
 const HOST_ID = 'ase-quote-btn-host';
 const DISALLOWED_ANCESTOR_SELECTOR = [
-  'ms-prompt-box',
-  'ms-right-side-panel',
-  'mat-dialog-container',
+  QUOTE_DISALLOWED_ANCESTORS,
   '#aistudio-enhancer-run-settings',
   '#aistudio-enhancer-modal-root',
   `#${HOST_ID}`,
@@ -60,10 +59,8 @@ function nodeToElement(node: Node | null): Element | null {
 
 function detectTurnRole(turnEl: HTMLElement | null): QuoteRole {
   if (!turnEl) return null;
-  if (turnEl.classList.contains('thought-activity-host')) return 'Model Thought';
-  if (turnEl.querySelector('[data-turn-role="User"]')) return 'User';
-  if (turnEl.querySelector('[data-turn-role="Model"]')) return 'Model';
-  return null;
+  if (isThoughtTurn(turnEl)) return 'Model Thought';
+  return getTurnRole(turnEl);
 }
 
 function buildQuoteFileName(text: string): string {
@@ -284,8 +281,8 @@ export class QuoteSelectionService {
       return;
     }
 
-    const anchorTurn = anchorEl?.closest<HTMLElement>('ms-chat-turn') ?? null;
-    const focusTurn = focusEl?.closest<HTMLElement>('ms-chat-turn') ?? null;
+    const anchorTurn = anchorEl ? getEnclosingTurn(anchorEl) : null;
+    const focusTurn = focusEl ? getEnclosingTurn(focusEl) : null;
     const turnEl = anchorTurn || focusTurn;
     if (!turnEl) {
       this.hideButton();

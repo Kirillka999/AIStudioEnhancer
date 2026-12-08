@@ -152,6 +152,7 @@ class NetworkResponseStore {
   private static instance: NetworkResponseStore | null = null;
   private isInitialized = false;
   private lastCaptured: CapturedGenerateResponse | null = null;
+  private consumedCapture: CapturedGenerateResponse | null = null;
   private messageHandler: ((ev: MessageEvent) => void) | null = null;
 
   static getInstance(): NetworkResponseStore {
@@ -208,12 +209,18 @@ class NetworkResponseStore {
   }
 
   /**
-   * Consume the latest captured response if it arrived recently (within `maxAgeMs`).
+   * Consume the latest captured response, but only if it completed after `sinceTs` (the moment the
+   * prompt that produced the current turn was submitted) and has not been consumed before.
+   *
+   * Without this guard a missed capture of the current turn would hand back the *previous* turn's
+   * response, re-running its tool calls.
    */
-  public getRecentCaptured(maxAgeMs = 15000): CapturedGenerateResponse | null {
-    if (!this.lastCaptured) return null;
-    if (Date.now() - this.lastCaptured.ts > maxAgeMs) return null;
-    return this.lastCaptured;
+  public takeCapturedSince(sinceTs: number): CapturedGenerateResponse | null {
+    const captured = this.lastCaptured;
+    if (!captured || this.consumedCapture === captured) return null;
+    if (captured.ts <= sinceTs) return null;
+    this.consumedCapture = captured;
+    return captured;
   }
 }
 

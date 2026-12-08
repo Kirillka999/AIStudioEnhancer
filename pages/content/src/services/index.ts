@@ -13,17 +13,10 @@ import { customSttService } from './custom-stt.service';
 import { abTestBlockerService } from './ab-test-blocker.service';
 import { quoteSelectionService } from './quote-selection.service';
 import { runSettingsUiService } from '../components/runSettings';
+import { chatNavigation } from '../aistudio/navigation';
+import { registerProbes, startProbeSampling, stopProbeSampling } from '../aistudio/probes';
 
 const logger = createLogger('Services Index');
-
-export {
-  AutomationService,
-  automationService,
-  initializeAutomationService,
-  cleanupAutomationService,
-  type AutomationState,
-  type ToolExecutionCompleteDetail,
-} from './automation.service';
 
 export { SystemInstructionsService, systemInstructionsService } from './system-instructions.service';
 export { ComposerBridge, composerBridge, type QueuedUserMessage } from './composer-bridge';
@@ -44,6 +37,9 @@ export async function initializeAllServices(): Promise<void> {
   logger.debug('[Services] Initializing all application services...');
 
   try {
+    registerProbes();
+    startProbeSampling();
+    chatNavigation.start();
     networkResponseStore.initialize();
     abTestBlockerService.initialize();
     composerBridge.initialize();
@@ -72,6 +68,8 @@ export async function cleanupAllServices(): Promise<void> {
     composerBridge.cleanup();
     abTestBlockerService.cleanup();
     networkResponseStore.cleanup();
+    chatNavigation.stop();
+    stopProbeSampling();
 
     logger.debug('[Services] All services cleaned up successfully');
   } catch (error) {

@@ -25,7 +25,18 @@ import {
   type QueuedAttachmentSummary,
 } from './prompt-attachments-bridge';
 import { useUIStore } from '../stores/ui.store';
-import { isNewChatToSavedPromptTransition, isSamePathname } from '../utils/aistudio-url';
+import {
+  AISTUDIO,
+  getNativePromptTextarea,
+  getPromptBoxContainer,
+  getRunButton,
+  getRunButtonHost,
+  isGenerating,
+  isRunButton,
+  isRunButtonEnabled,
+} from '../aistudio/dom';
+import { chatNavigation } from '../aistudio/navigation';
+import { health, htmlSnippet } from '../aistudio/health';
 
 const logger = createLogger('ComposerBridge');
 
@@ -43,6 +54,18 @@ export interface QueuedUserMessage {
   attachments: QueuedAttachmentSummary[];
   attachmentStashId: string | null;
   createdAt: number;
+}
+
+/**
+ * A problem that stalls the MCP tool loop (results not delivered, MCP not connected). Shown as a
+ * row above the composer until the user retries or dismisses it; while it is shown, queued user
+ * messages are held back so they never overtake the tool results Gemini is waiting for.
+ */
+export interface TurnIssue {
+  label: string;
+  message: string;
+  retryLabel?: string;
+  onRetry?: () => Promise<void> | void;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -83,6 +106,7 @@ export class ComposerBridge {
   private barShadow: ShadowRoot | null = null;
 
   private queuedMessages: QueuedUserMessage[] = [];
+  private turnIssue: TurnIssue | null = null;
   private isToolsRunningFn: () => boolean = () => false;
   private cancelToolsFn: () => void = () => {};
   private beforeUserSubmitHook: (() => Promise<void>) | null = null;
@@ -103,9 +127,7 @@ export class ComposerBridge {
   private captureClickHandler: ((e: MouseEvent) => void) | null = null;
   private captureFocusHandler: ((e: FocusEvent) => void) | null = null;
   private savedDraft = '';
-  private lastUrl = '';
-  private anchorTurnEl: HTMLElement | null = null;
-  private navVerifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private unsubscribeNavigation: (() => void) | null = null;
 
   static getInstance(): ComposerBridge {
     if (!ComposerBridge.instance) {
@@ -211,7 +233,7 @@ export class ComposerBridge {
   public initialize(): void {
     if (this.isInitialized) return;
     this.isInitialized = true;
-    this.lastUrl = window.location.href;
+    this.unsubscribeNavigation = chatNavigation.onChatChange(() => this.clearPendingForNavigation());
 
     promptAttachmentsBridge.initialize();
     this.unsubscribeAttachments = promptAttachmentsBridge.subscribe(() => {
@@ -261,11 +283,8 @@ export class ComposerBridge {
     this.unsubscribeUIStore?.();
     this.unsubscribeUIStore = null;
     this.domObserver?.disconnect();
-    if (this.navVerifyTimer) {
-      clearTimeout(this.navVerifyTimer);
-      this.navVerifyTimer = null;
-    }
-    this.anchorTurnEl = null;
+    this.unsubscribeNavigation?.();
+    this.unsubscribeNavigation = null;
     this.domObserver = null;
     if (this.observerThrottleTimer) {
       clearTimeout(this.observerThrottleTimer);
@@ -291,7 +310,7 @@ export class ComposerBridge {
       nativeTa.tabIndex = 0;
     }
 
-    document.querySelectorAll(`ms-run-button.${RUN_HOST_HIDDEN_CLASS}`).forEach(el => {
+    document.querySelectorAll(`${AISTUDIO.runButtonHost.sel}.${RUN_HOST_HIDDEN_CLASS}`).forEach(el => {
       el.classList.remove(RUN_HOST_HIDDEN_CLASS);
     });
     this.overrideBtn?.remove();
@@ -307,9 +326,7 @@ export class ComposerBridge {
   }
 
   public getNativeTextarea(): HTMLTextAreaElement | null {
-    return document.querySelector<HTMLTextAreaElement>(
-      `textarea[formcontrolname="promptText"]:not([${USER_TEXTAREA_ATTR}])`,
-    );
+    return getNativePromptTextarea(`[${USER_TEXTAREA_ATTR}]`);
   }
 
   public getUserTextarea(): HTMLTextAreaElement | null {
@@ -320,7 +337,7 @@ export class ComposerBridge {
   }
 
   public getRunButton(): HTMLButtonElement | null {
-    return document.querySelector<HTMLButtonElement>('ms-run-button button');
+    return getRunButton();
   }
 
   /**
@@ -328,15 +345,7 @@ export class ComposerBridge {
    * When generating, `ms-run-button` replaces `.run-button-label` with a `progress_activity` icon + Stop label.
    */
   public isModelGenerating(): boolean {
-    const runBtn = this.getRunButton();
-    if (!runBtn) return false;
-    const hasProgressIcon = Array.from(runBtn.querySelectorAll('.material-symbols-outlined')).some(
-      el => el.textContent?.trim() === 'progress_activity',
-    );
-    if (hasProgressIcon) return true;
-    // Secondary check: idle button always has `.run-button-label`
-    const hasRunLabel = Boolean(runBtn.querySelector('.run-button-label'));
-    return !hasRunLabel;
+    return isGenerating();
   }
 
   public isBusy(): boolean {
@@ -353,7 +362,7 @@ export class ComposerBridge {
    * has text in the draft input.
    */
   public syncRunButtonPresentation(): void {
-    const runHost = document.querySelector<HTMLElement>('ms-run-button');
+    const runHost = getRunButtonHost();
     if (!runHost || !runHost.parentElement) return;
 
     const queuesOn = useUIStore.getState().messageQueuesEnabled;
@@ -494,6 +503,25 @@ export class ComposerBridge {
     return this.sendChain;
   }
 
+  public showTurnIssue(issue: TurnIssue): void {
+    this.turnIssue = issue;
+    this.renderBar();
+  }
+
+  public clearTurnIssue(): void {
+    if (!this.turnIssue) return;
+    this.turnIssue = null;
+    this.renderBar();
+  }
+
+  public hasTurnIssue(): boolean {
+    return this.turnIssue !== null;
+  }
+
+  public getTurnIssue(): TurnIssue | null {
+    return this.turnIssue;
+  }
+
   /**
    * Flush the next queued user message (text and/or attachments) once Gemini and all MCP tools are idle.
    */
@@ -501,6 +529,7 @@ export class ComposerBridge {
     if (!useUIStore.getState().messageQueuesEnabled) return false;
     if (this.queuedMessages.length === 0) return false;
     if (this.isBusy()) return false;
+    if (this.turnIssue) return false; // tool results must reach Gemini before queued user messages
 
     const next = this.queuedMessages.shift();
     if (!next) return false;
@@ -538,11 +567,11 @@ export class ComposerBridge {
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      .prompt-box-container .text-wrapper {
+      ${AISTUDIO.promptBoxContainer.sel} .text-wrapper {
         position: relative !important;
       }
 
-      textarea[formcontrolname="promptText"].${NATIVE_HIDDEN_CLASS} {
+      ${AISTUDIO.nativePromptTextarea.sel}.${NATIVE_HIDDEN_CLASS} {
         position: absolute !important;
         top: 0 !important;
         left: 0 !important;
@@ -579,7 +608,7 @@ export class ComposerBridge {
         opacity: 0.85;
       }
 
-      .prompt-box-container[${CAN_SEND_ATTR}="true"] ms-run-button button[aria-disabled="true"] {
+      ${AISTUDIO.promptBoxContainer.sel}[${CAN_SEND_ATTR}="true"] ${AISTUDIO.runButton.sel}[aria-disabled="true"] {
         pointer-events: auto !important;
         cursor: pointer !important;
         opacity: 1 !important;
@@ -588,16 +617,16 @@ export class ComposerBridge {
         color: var(--ms-composer-send-fg, var(--color-v3-text-on-button, var(--color-v3-text, light-dark(#1c1c1c, #fcfcfc)))) !important;
       }
 
-      .prompt-box-container[${CAN_SEND_ATTR}="true"] ms-run-button button[aria-disabled="true"]:hover,
-      .prompt-box-container[${CAN_SEND_ATTR}="true"] ms-run-button button[aria-disabled="true"]:focus-visible {
+      ${AISTUDIO.promptBoxContainer.sel}[${CAN_SEND_ATTR}="true"] ${AISTUDIO.runButton.sel}[aria-disabled="true"]:hover,
+      ${AISTUDIO.promptBoxContainer.sel}[${CAN_SEND_ATTR}="true"] ${AISTUDIO.runButton.sel}[aria-disabled="true"]:focus-visible {
         background-color: var(--ms-composer-send-bg-hover, var(--color-v3-button-container-high, light-dark(#eaeaea, #424242))) !important;
       }
 
-      .prompt-box-container[${CAN_SEND_ATTR}="true"] ms-run-button button[aria-disabled="true"]:active {
+      ${AISTUDIO.promptBoxContainer.sel}[${CAN_SEND_ATTR}="true"] ${AISTUDIO.runButton.sel}[aria-disabled="true"]:active {
         background-color: var(--ms-composer-send-bg-active, var(--ms-composer-send-bg, var(--color-v3-button-container-accent, light-dark(#dbeafe, #393f51)))) !important;
       }
 
-      ms-run-button.${RUN_HOST_HIDDEN_CLASS} {
+      ${AISTUDIO.runButtonHost.sel}.${RUN_HOST_HIDDEN_CLASS} {
         display: none !important;
       }
 
@@ -668,53 +697,22 @@ export class ComposerBridge {
     document.head.appendChild(style);
   }
 
+  /** A different chat was opened: queued messages and stashed attachments belong to the old one. */
+  private clearPendingForNavigation(): void {
+    if (this.queuedMessages.length > 0) {
+      this.queuedMessages = [];
+      this.renderBar();
+    }
+    void promptAttachmentsBridge.clearAllStashes();
+    this.savedDraft = '';
+  }
+
   private setupObservers(): void {
     this.domObserver = new MutationObserver(() => {
       if (this.observerThrottleTimer) return;
       this.observerThrottleTimer = setTimeout(() => {
         this.observerThrottleTimer = null;
-        if (!this.anchorTurnEl || !document.contains(this.anchorTurnEl)) {
-          this.anchorTurnEl = document.querySelector<HTMLElement>('ms-chat-turn');
-        }
-        const currentUrl = window.location.href;
-        if (currentUrl !== this.lastUrl) {
-          const prevUrl = this.lastUrl;
-          this.lastUrl = currentUrl;
-          if (!isSamePathname(prevUrl, currentUrl)) {
-            const currentAnchor =
-              this.anchorTurnEl && document.contains(this.anchorTurnEl)
-                ? this.anchorTurnEl
-                : document.querySelector<HTMLElement>('ms-chat-turn');
-            const clearPendingForNavigation = () => {
-              this.anchorTurnEl = null;
-              if (this.queuedMessages.length > 0) {
-                this.queuedMessages = [];
-                this.renderBar();
-              }
-              void promptAttachmentsBridge.clearAllStashes();
-              this.savedDraft = '';
-            };
-
-            if (
-              isNewChatToSavedPromptTransition(prevUrl, currentUrl) &&
-              (currentAnchor || this.isModelGenerating() || this.isToolsRunningFn())
-            ) {
-              if (this.navVerifyTimer) clearTimeout(this.navVerifyTimer);
-              this.navVerifyTimer = setTimeout(() => {
-                this.navVerifyTimer = null;
-                if (currentAnchor && !document.contains(currentAnchor)) {
-                  clearPendingForNavigation();
-                }
-              }, 600);
-            } else {
-              if (this.navVerifyTimer) {
-                clearTimeout(this.navVerifyTimer);
-                this.navVerifyTimer = null;
-              }
-              clearPendingForNavigation();
-            }
-          }
-        }
+        chatNavigation.check();
         this.mountIfPossible();
         this.pullUnexpectedNativeText();
         this.syncRunButtonPresentation();
@@ -759,7 +757,7 @@ export class ComposerBridge {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
-      const runBtn = target.closest('ms-run-button button') as HTMLButtonElement | null;
+      const runBtn = isRunButton(target);
       if (!runBtn) return;
 
       // Never intercept Stop button clicks while Gemini is generating!
@@ -793,7 +791,7 @@ export class ComposerBridge {
     this.captureFocusHandler = (e: FocusEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      if (target.matches?.(`textarea[formcontrolname="promptText"]:not([${USER_TEXTAREA_ATTR}])`)) {
+      if (target.matches?.(`${AISTUDIO.nativePromptTextarea.sel}:not([${USER_TEXTAREA_ATTR}])`)) {
         const userTa = this.getUserTextarea();
         if (userTa && document.contains(userTa) && document.activeElement !== userTa) {
           userTa.focus({ preventScroll: true });
@@ -808,7 +806,7 @@ export class ComposerBridge {
     if (!nativeTa) return;
 
     const wrapper = nativeTa.parentElement;
-    const promptBox = nativeTa.closest('.prompt-box-container') as HTMLElement | null;
+    const promptBox = getPromptBoxContainer(nativeTa);
     if (!wrapper || !promptBox) return;
 
     // Hide native textarea cleanly
@@ -934,7 +932,7 @@ export class ComposerBridge {
   }
 
   private syncCanSendAttr(ta: HTMLTextAreaElement): void {
-    const promptBox = ta.closest('.prompt-box-container');
+    const promptBox = getPromptBoxContainer(ta);
     if (promptBox) {
       const attState = promptAttachmentsBridge.getCachedState();
       const hasContent = ta.value.trim().length > 0 || attState.count > 0 || this.isDictatingFn();
@@ -1054,6 +1052,7 @@ export class ComposerBridge {
     const nativeTa = this.getNativeTextarea();
     if (!nativeTa) {
       logger.error('Native prompt textarea not found for transport send');
+      health.report('tool-results-delivery', 'fail', 'Send aborted: the native prompt textarea was not found');
       return false;
     }
 
@@ -1064,6 +1063,12 @@ export class ComposerBridge {
     }
     if (this.isModelGenerating()) {
       logger.warn('Model still generating after timeout; aborting transport send');
+      health.report(
+        'tool-results-delivery',
+        'fail',
+        'Send aborted: AI Studio still looked busy after 5s (see run-button-state)',
+        htmlSnippet(getRunButtonHost()),
+      );
       return false;
     }
 
@@ -1118,14 +1123,20 @@ export class ComposerBridge {
       let runBtn = this.getRunButton();
       while (Date.now() - btnStart < 2500) {
         runBtn = this.getRunButton();
-        if (runBtn && !runBtn.disabled && runBtn.getAttribute('aria-disabled') !== 'true') {
+        if (runBtn && isRunButtonEnabled(runBtn)) {
           break;
         }
         await sleep(30);
       }
 
-      if (!runBtn || runBtn.disabled || runBtn.getAttribute('aria-disabled') === 'true') {
+      if (!runBtn || !isRunButtonEnabled(runBtn)) {
         logger.error('Run button did not become enabled after setting native transport payload');
+        health.report(
+          'tool-results-delivery',
+          'fail',
+          'Send aborted: the Run button stayed disabled after the text was put into the prompt textarea',
+          htmlSnippet(getRunButtonHost()),
+        );
         setNativeTextareaValue(nativeTa, '');
         if (loadedMessageAttachments) {
           await promptAttachmentsBridge.clearCurrent();
@@ -1134,6 +1145,7 @@ export class ComposerBridge {
       }
 
       const focusedBeforeClick = Boolean(this.getUserTextarea() && document.activeElement === this.getUserTextarea());
+      const submittedAt = Date.now();
       this.isInternalSubmitClick = true;
       try {
         runBtn.click();
@@ -1167,12 +1179,17 @@ export class ComposerBridge {
         void promptAttachmentsBridge.discardStash(messageStashId);
       }
 
+      health.report('tool-results-delivery', 'ok', 'Last send succeeded');
+
       // Emit event so orchestrator knows a turn was just submitted
-      window.dispatchEvent(new CustomEvent('mcp:prompt-submitted', { detail: { isSystem: opts.isSystem } }));
+      window.dispatchEvent(
+        new CustomEvent('mcp:prompt-submitted', { detail: { isSystem: opts.isSystem, submittedAt } }),
+      );
 
       return true;
     } catch (error) {
       logger.error('Error during native transport send:', error);
+      health.report('tool-results-delivery', 'fail', `Send threw: ${error instanceof Error ? error.message : String(error)}`);
       return false;
     } finally {
       // Always restore the user's draft attachments (merging with anything newly added)
@@ -1232,8 +1249,9 @@ export class ComposerBridge {
 
     const queuesOn = useUIStore.getState().messageQueuesEnabled;
     const hasQueue = queuesOn && this.queuedMessages.length > 0;
+    const issue = this.turnIssue;
 
-    if (!hasQueue) {
+    if (!hasQueue && !issue) {
       this.barShadow.innerHTML = '';
       return;
     }
@@ -1375,6 +1393,12 @@ export class ComposerBridge {
       button.danger:focus-visible {
         color: ${danger};
       }
+      .bar-row.issue {
+        border-color: ${danger};
+      }
+      .badge.issue {
+        color: ${danger};
+      }
       .att-strip {
         display: flex;
         flex-wrap: wrap;
@@ -1434,7 +1458,56 @@ export class ComposerBridge {
       }
     `;
 
-    for (const item of this.queuedMessages) {
+    if (issue) {
+      const row = document.createElement('div');
+      row.className = 'bar-row issue';
+      const main = document.createElement('div');
+      main.className = 'bar-main';
+      const left = document.createElement('div');
+      left.className = 'bar-left';
+      const badge = document.createElement('span');
+      badge.className = 'badge issue';
+      badge.textContent = issue.label;
+      const preview = document.createElement('span');
+      preview.className = 'preview';
+      preview.textContent = issue.message;
+      preview.title = issue.message;
+      left.appendChild(badge);
+      left.appendChild(preview);
+
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      if (issue.onRetry) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.textContent = issue.retryLabel ?? 'Retry';
+        retryBtn.onclick = () => {
+          if (this.turnIssue !== issue) return;
+          this.turnIssue = null;
+          this.renderBar();
+          void Promise.resolve(issue.onRetry?.()).catch(err => logger.error('Turn issue retry failed:', err));
+        };
+        actions.appendChild(retryBtn);
+      }
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'danger';
+      dismissBtn.textContent = 'Dismiss';
+      dismissBtn.onclick = () => {
+        if (this.turnIssue !== issue) return;
+        this.turnIssue = null;
+        this.renderBar();
+        void this.flushQueueIfIdle();
+      };
+      actions.appendChild(dismissBtn);
+
+      main.appendChild(left);
+      main.appendChild(actions);
+      row.appendChild(main);
+      root.appendChild(row);
+    }
+
+    for (const item of hasQueue ? this.queuedMessages : []) {
       const row = document.createElement('div');
       row.className = 'bar-row';
 

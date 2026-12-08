@@ -2,7 +2,6 @@
  * Dev-only DOM & state inspector for Google AI Studio content script.
  * Only loaded in development builds (import.meta.env.DEV).
  */
-import { useAdapterStore } from '../stores/adapter.store';
 import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
 import { useUIStore } from '../stores/ui.store';
@@ -14,6 +13,9 @@ import { quoteSelectionService } from '../services/quote-selection.service';
 import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
 import { networkResponseStore } from '../services/network-response-store';
 import { runSettingsUiService } from '../components/runSettings';
+import { health } from '../aistudio/health';
+import { mcpClient } from '../core/mcp-client';
+import { systemInstructionsService } from '../services/system-instructions.service';
 
 interface LogEntry {
   ts: string;
@@ -103,7 +105,17 @@ function describeElement(
   return info;
 }
 
-const KEY_ATTRS = ['role', 'aria-label', 'placeholder', 'data-turn-role', 'data-test-id', 'data-testid', 'type', 'name', 'mattooltip'];
+const KEY_ATTRS = [
+  'role',
+  'aria-label',
+  'placeholder',
+  'data-turn-role',
+  'data-test-id',
+  'data-testid',
+  'type',
+  'name',
+  'mattooltip',
+];
 
 function formatNodeLine(el: Element): string {
   const tag = el.tagName.toLowerCase();
@@ -163,14 +175,6 @@ function buildTree(root: Element | ShadowRoot, maxDepth: number, maxChildren: nu
   return lines.join('\n');
 }
 
-function setNativeTextareaValue(el: HTMLTextAreaElement, value: string): void {
-  const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
-  if (proto?.set) proto.set.call(el, value);
-  else el.value = value;
-  el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
-  el.dispatchEvent(new Event('change', { bubbles: true }));
-}
-
 async function handleCommand(action: string, params: Record<string, unknown> = {}): Promise<unknown> {
   switch (action) {
     case 'query': {
@@ -207,8 +211,11 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
       const selector = String(params.selector || 'body');
       const outer = params.outer !== false;
       const maxChars = Number(params.maxChars ?? 20000);
-      const el = document.querySelector(selector);
-      if (!el) throw new Error(`No element matched selector: ${selector}`);
+      // `index` picks the n-th match (negative counts from the end), e.g. the last chat turn.
+      const all = document.querySelectorAll(selector);
+      const idx = Number(params.index ?? 0);
+      const el = all[idx < 0 ? all.length + idx : idx];
+      if (!el) throw new Error(`No element matched selector: ${selector} (index ${idx}, ${all.length} matches)`);
       const raw = outer ? el.outerHTML : el.innerHTML;
       return {
         selector,
@@ -240,8 +247,6 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
       const conn = useConnectionStore.getState();
       const tools = useToolStore.getState();
       const ui = useUIStore.getState();
-      const adapter = useAdapterStore.getState();
-      const activeAdapter = adapter.getActiveAdapter();
 
       return {
         url: window.location.href,
@@ -270,18 +275,15 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           sidebar: ui.sidebar,
           preferences: ui.preferences,
         },
-        adapter: {
-          activeName: adapter.activeAdapterName,
-          pluginName: activeAdapter?.plugin?.name ?? null,
-          status: activeAdapter?.status ?? null,
-        },
         injectedHosts: {
           runSettingsSection: Boolean(document.getElementById('aistudio-enhancer-run-settings')),
           settingsModalOpen: Boolean(document.querySelector('#aistudio-enhancer-modal-root .ase-modal-backdrop')),
           composerBarHost: Boolean(document.getElementById('mcp-composer-bar-host')),
           userComposer: Boolean(composerBridge.getUserTextarea()),
           legacySidebarHost: Boolean(document.querySelector('#mcp-sidebar-host, [id*="mcp-sidebar"]')),
-          legacyMcpPopover: Boolean(document.querySelector('.mcp-popover-container, #mcp-popover-container, #mcp-button-wrapper')),
+          legacyMcpPopover: Boolean(
+            document.querySelector('.mcp-popover-container, #mcp-popover-container, #mcp-button-wrapper'),
+          ),
           functionBlocks: document.querySelectorAll('.function-block').length,
           executeButtons: document.querySelectorAll('.execute-button').length,
           insertResultButtons: document.querySelectorAll('.insert-result-button').length,
@@ -299,6 +301,55 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
 
     case 'logs': {
       return { count: logs.length, entries: logs };
+    }
+
+    case 'health': {
+      return { results: health.runAll(), report: health.buildReport() };
+    }
+
+    // Dev-only: force a System Instructions sync (opens Run settings/dialog if needed, then closes them).
+    case 'sync-system-instructions': {
+      const ok = await systemInstructionsService.syncIfNeeded(true);
+      return { ok, runSettingsOpen: Boolean(document.querySelector('ms-prompt-run-settings')) };
+    }
+
+    case 'mcp-reconnect': {
+      const ok = await mcpClient.forceReconnect();
+      return { ok, status: useConnectionStore.getState().status, tools: useToolStore.getState().availableTools.length };
+    }
+
+    // Dev-only: click the first element matching `selector` (optionally whose text includes `text`),
+    // inside `shadowHost`'s shadow root when given.
+    case 'click': {
+      const selector = String(params.selector ?? '');
+      const text = params.text !== undefined ? String(params.text) : null;
+      const host = params.shadowHost ? document.querySelector(String(params.shadowHost)) : null;
+      const root: ParentNode = host?.shadowRoot ?? document;
+      const el = Array.from(root.querySelectorAll<HTMLElement>(selector)).find(
+        e => text === null || (e.textContent || '').includes(text),
+      );
+      if (!el) throw new Error(`No element matches ${selector}${text !== null ? ` with text "${text}"` : ''}`);
+      // Full pointer sequence: some handlers (e.g. the Quote button) act on mousedown.
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true }));
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, composed: true }));
+      el.click();
+      return { clicked: el.tagName.toLowerCase(), text: (el.textContent || '').trim().slice(0, 80) };
+    }
+
+    // Dev-only: select text inside the first element matching `selector` (to exercise the Quote button).
+    case 'select-text': {
+      const el = document.querySelector(String(params.selector ?? ''));
+      if (!el) throw new Error('No element to select in');
+      // A real mouse selection moves focus out of the composer; mimic that.
+      (document.activeElement as HTMLElement | null)?.blur();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      return { selected: sel?.toString().slice(0, 120) };
     }
 
     case 'last-net-response': {
@@ -335,7 +386,9 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
       if (!el) throw new Error('Run settings section not mounted');
       el.scrollIntoView({ block: 'end' });
       const rect = el.getBoundingClientRect();
-      return { rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) } };
+      return {
+        rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) },
+      };
     }
 
     case 'set-settings-modal': {

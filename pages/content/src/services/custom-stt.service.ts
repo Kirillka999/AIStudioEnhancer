@@ -17,6 +17,7 @@
 import { createLogger } from '@extension/shared/lib/logger';
 import { useUIStore } from '../stores/ui.store';
 import { composerBridge } from './composer-bridge';
+import { getPromptBoxButtons, isSpeechToTextButton } from '../aistudio/dom';
 
 const logger = createLogger('CustomSttService');
 
@@ -111,23 +112,8 @@ export function buildSttWebSocketUrl(rawServerUrl: string, rawApiKey: string): s
 }
 
 function isAiStudioMicButton(el: Element | null): el is HTMLButtonElement {
-  if (!el || !(el instanceof HTMLButtonElement)) return false;
-  if (el.id === CONTROLS_ID || el.closest(`#${CONTROLS_ID}`)) return false;
-  if (!el.closest('.prompt-box-container, ms-prompt-box, footer')) return false;
-
-  const aria = (el.getAttribute('aria-label') || '').toLowerCase();
-  if (aria === 'speech to text' || aria.includes('speech to text')) return true;
-
-  const jslog = el.getAttribute('jslog') || '';
-  if (jslog.includes('282217')) return true;
-
-  const icon = el.querySelector('.material-symbols-outlined');
-  const iconText = icon?.textContent?.trim();
-  if ((iconText === 'mic' || iconText === 'mic_none') && el.querySelector('canvas')) {
-    return true;
-  }
-
-  return false;
+  if (!el || el.id === CONTROLS_ID || el.closest(`#${CONTROLS_ID}`)) return false;
+  return isSpeechToTextButton(el);
 }
 
 class CustomSttService {
@@ -758,8 +744,7 @@ class CustomSttService {
     if (this.activeMicButton && document.contains(this.activeMicButton)) {
       return this.activeMicButton;
     }
-    const candidates = document.querySelectorAll<HTMLButtonElement>('.prompt-box-container button, ms-prompt-box button');
-    for (const btn of candidates) {
+    for (const btn of getPromptBoxButtons()) {
       if (isAiStudioMicButton(btn)) {
         this.activeMicButton = btn;
         return btn;
