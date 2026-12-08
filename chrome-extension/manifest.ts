@@ -46,7 +46,8 @@ const manifest = {
   content_scripts: [
     {
       matches: ['*://*.aistudio.google.com/*'],
-      js: ['response-tap.js', 'prompt-attachments-bridge.js', 'ab-test-blocker.js'],
+      // angular-di-hooks.js must come first: the two scripts after it register matchers with it.
+      js: ['angular-di-hooks.js', 'response-tap.js', 'prompt-attachments-bridge.js', 'ab-test-blocker.js'],
       run_at: 'document_start',
       world: 'MAIN',
     },

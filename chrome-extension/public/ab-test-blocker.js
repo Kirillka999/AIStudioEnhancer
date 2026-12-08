@@ -24,10 +24,6 @@
   var EVT_SOURCE = 'aistudio-enhancer-ab-blocker-evt';
   var UI_STORE_KEY = 'aistudio-enhancer-ui-store';
 
-  var DEFINE_INJECTABLE_RE =
-    /token\s*:\s*\w+\.token[\s\S]*?factory\s*:\s*\w+\.factory[\s\S]*?value\s*:\s*(?:void 0|undefined)/;
-
-  var hookedClasses = typeof WeakSet === 'function' ? new WeakSet() : null;
   var blockEnabled = readInitialEnabled();
   var hookedSet = null;
   var interceptedCalls = 0;
@@ -64,6 +60,8 @@
       hooked: Boolean(hookedSet),
       enabled: blockEnabled,
       interceptedCalls: interceptedCalls,
+      // Shared DI hook diagnostics (all matchers), surfaced in the extension's Diagnostics report.
+      angularHooks: window.__aseAngularHooks ? window.__aseAngularHooks.status() : null,
     };
   }
 
@@ -135,154 +133,21 @@
     return true;
   }
 
-  function wrapFactory(factoryFn) {
-    if (typeof factoryFn !== 'function' || factoryFn.__aseAbWrapped) return factoryFn;
-    var wrapped = function () {
-      var instance = factoryFn.apply(this, arguments);
-      try {
-        captureServiceInstance(instance);
-      } catch (_) {
-        /* ignore */
-      }
-      return instance;
-    };
-    wrapped.__aseAbWrapped = true;
-    return wrapped;
-  }
-
-  function hookInjectableClassIfMatching(cls) {
-    if (!isInlinePreferenceServiceClass(cls)) return;
-    if (hookedClasses && hookedClasses.has(cls)) return;
-
-    var staticKeys;
-    try {
-      staticKeys = Object.keys(cls);
-    } catch (_) {
-      return;
-    }
-
-    for (var i = 0; i < staticKeys.length; i++) {
-      var prov;
-      try {
-        prov = cls[staticKeys[i]];
-      } catch (_) {
-        continue;
-      }
-      if (prov && typeof prov === 'object' && prov.token === cls && typeof prov.factory === 'function') {
-        if (hookedClasses) hookedClasses.add(cls);
-        prov.factory = wrapFactory(prov.factory);
-        break;
-      }
-    }
-  }
-
-  function hookDefineInjectable(ns) {
-    if (!ns || typeof ns !== 'object') return;
-    var keys;
-    try {
-      keys = Object.keys(ns);
-    } catch (_) {
-      return;
-    }
-
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      var val;
-      try {
-        val = ns[k];
-      } catch (_) {
-        continue;
-      }
-      if (typeof val !== 'function') continue;
-
-      // Also check if the target class is already present in base-js
-      if (!hookedSet && isInlinePreferenceServiceClass(val)) {
-        hookInjectableClassIfMatching(val);
-      }
-
-      if (val.__aseDefineInjectableWrapped || val.length !== 1) continue;
-
-      var src;
-      try {
-        src = Function.prototype.toString.call(val);
-      } catch (_) {
-        continue;
-      }
-      if (!DEFINE_INJECTABLE_RE.test(src)) continue;
-
-      (function (propName, origFn) {
-        var wrappedDefine = function (def) {
-          var result = origFn.apply(this, arguments);
-          try {
-            if (
-              result &&
-              typeof result === 'object' &&
-              typeof result.factory === 'function' &&
-              isInlinePreferenceServiceClass(result.token)
-            ) {
-              result.factory = wrapFactory(result.factory);
-            }
-          } catch (_) {
-            /* ignore */
-          }
-          return result;
-        };
-        wrappedDefine.__aseDefineInjectableWrapped = true;
-        try {
-          ns[propName] = wrappedDefine;
-        } catch (_) {
-          /* ignore */
-        }
-      })(k, val);
-    }
-  }
-
-  function onMakerSuiteReady(cb) {
-    var ns = window.default_MakerSuite;
-    if (!ns || typeof ns !== 'object') {
-      ns = {};
-      window.default_MakerSuite = ns;
-    }
-
-    if (typeof ns._ModuleManager_initialize === 'function') {
-      try {
-        cb(ns);
-      } catch (_) {
-        /* ignore */
-      }
-      return;
-    }
-
-    var queue = window.__aseMakerSuiteReadyCallbacks;
-    if (!Array.isArray(queue)) {
-      queue = [];
-      window.__aseMakerSuiteReadyCallbacks = queue;
-      try {
-        Object.defineProperty(ns, '_ModuleManager_initialize', {
-          configurable: true,
-          enumerable: true,
-          get: function () {
-            return undefined;
-          },
-          set: function (fn) {
-            delete ns._ModuleManager_initialize;
-            ns._ModuleManager_initialize = fn;
-            var callbacks = queue.slice();
-            queue.length = 0;
-            for (var i = 0; i < callbacks.length; i++) {
-              try {
-                callbacks[i](ns);
-              } catch (_) {
-                /* ignore */
-              }
-            }
-          },
-        });
-      } catch (_) {
-        /* ignore */
-      }
-    }
-    queue.push(cb);
+  /**
+   * Find the service through the shared Angular DI hooks (`angular-di-hooks.js`). Only the signature
+   * below is specific to the inline preference-vote service.
+   */
+  function installServiceHook() {
+    var hooks = window.__aseAngularHooks;
+    if (!hooks) return;
+    hooks.register({
+      name: 'inline-preference-vote',
+      matchClass: isInlinePreferenceServiceClass,
+      matchInstance: function (inst) {
+        return findSeenPromptsSet(inst) !== null;
+      },
+      onInstance: captureServiceInstance,
+    });
   }
 
   window.addEventListener('message', function (ev) {
@@ -310,17 +175,5 @@
     }
   });
 
-  onMakerSuiteReady(function (ns) {
-    hookDefineInjectable(ns);
-  });
-
-  document.addEventListener(
-    'load',
-    function (ev) {
-      if (ev.target && ev.target.tagName === 'SCRIPT' && !hookedSet && window.default_MakerSuite) {
-        hookDefineInjectable(window.default_MakerSuite);
-      }
-    },
-    true,
-  );
+  installServiceHook();
 })();

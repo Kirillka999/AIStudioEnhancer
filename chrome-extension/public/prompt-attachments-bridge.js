@@ -33,7 +33,6 @@
     FILE: true,
   };
 
-  var hookedClasses = typeof WeakSet === 'function' ? new WeakSet() : null;
   var capturedService = null;
   var attachmentsSignal = null;
   var stashes = new Map();
@@ -160,128 +159,21 @@
     scheduleStateBroadcast();
   }
 
-  function hookInjectableClass(cls) {
-    if (typeof cls !== 'function') return;
-    if (hookedClasses && hookedClasses.has(cls)) return;
-    if (!cls.prototype || typeof cls.prototype.reset !== 'function') return;
-
-    var staticKeys;
-    try {
-      staticKeys = Object.keys(cls);
-    } catch (_) {
-      return;
-    }
-
-    for (var i = 0; i < staticKeys.length; i++) {
-      var prov;
-      try {
-        prov = cls[staticKeys[i]];
-      } catch (_) {
-        continue;
-      }
-      if (
-        prov &&
-        typeof prov === 'object' &&
-        prov.token === cls &&
-        typeof prov.factory === 'function' &&
-        !prov.factory.__aseWrapped
-      ) {
-        if (hookedClasses) hookedClasses.add(cls);
-        (function (providerDef) {
-          var origFactory = providerDef.factory;
-          var wrappedFactory = function () {
-            var instance = origFactory.apply(this, arguments);
-            try {
-              if (isPromptAttachmentsService(instance)) {
-                captureService(instance);
-              }
-            } catch (_) {
-              /* ignore */
-            }
-            return instance;
-          };
-          wrappedFactory.__aseWrapped = true;
-          providerDef.factory = wrappedFactory;
-        })(prov);
-        break;
-      }
-    }
-  }
-
-  function scanNamespace(ns) {
-    if (!ns || typeof ns !== 'object') return;
-    var keys;
-    try {
-      keys = Object.keys(ns);
-    } catch (_) {
-      return;
-    }
-    for (var i = 0; i < keys.length; i++) {
-      var val;
-      try {
-        val = ns[keys[i]];
-      } catch (_) {
-        continue;
-      }
-      if (typeof val === 'function') {
-        hookInjectableClass(val);
-      }
-    }
-  }
-
-  function onMakerSuiteReady(cb) {
-    var ns = window.default_MakerSuite;
-    if (!ns || typeof ns !== 'object') {
-      ns = {};
-      window.default_MakerSuite = ns;
-    }
-
-    if (typeof ns._ModuleManager_initialize === 'function') {
-      try {
-        cb(ns);
-      } catch (_) {
-        /* ignore */
-      }
-      return;
-    }
-
-    var queue = window.__aseMakerSuiteReadyCallbacks;
-    if (!Array.isArray(queue)) {
-      queue = [];
-      window.__aseMakerSuiteReadyCallbacks = queue;
-      // Zero-overhead one-shot trap on `_ModuleManager_initialize`, which base-js
-      // assigns synchronously right before Angular's microtask bootstrap runs.
-      try {
-        Object.defineProperty(ns, '_ModuleManager_initialize', {
-          configurable: true,
-          enumerable: true,
-          get: function () {
-            return undefined;
-          },
-          set: function (fn) {
-            delete ns._ModuleManager_initialize;
-            ns._ModuleManager_initialize = fn;
-            var callbacks = queue.slice();
-            queue.length = 0;
-            for (var i = 0; i < callbacks.length; i++) {
-              try {
-                callbacks[i](ns);
-              } catch (_) {
-                /* ignore */
-              }
-            }
-          },
-        });
-      } catch (_) {
-        /* ignore if non-configurable */
-      }
-    }
-    queue.push(cb);
-  }
-
-  function installMakerSuiteHook() {
-    onMakerSuiteReady(function (ns) {
-      scanNamespace(ns);
+  /**
+   * Find the service through the shared Angular DI hooks (`angular-di-hooks.js`). Only this signature
+   * is specific to the attachments service: an injectable with `reset()` on its prototype whose
+   * instance passes `isPromptAttachmentsService`.
+   */
+  function installServiceHook() {
+    var hooks = window.__aseAngularHooks;
+    if (!hooks) return;
+    hooks.register({
+      name: 'prompt-attachments',
+      matchClass: function (cls) {
+        return Boolean(cls.prototype) && typeof cls.prototype.reset === 'function';
+      },
+      matchInstance: isPromptAttachmentsService,
+      onInstance: captureService,
     });
   }
 
@@ -671,22 +563,5 @@
     }
   });
 
-  installMakerSuiteHook();
-
-  // Fallback scans in case base-js initializes differently
-  document.addEventListener(
-    'load',
-    function (ev) {
-      if (ev.target && ev.target.tagName === 'SCRIPT' && !capturedService && window.default_MakerSuite) {
-        scanNamespace(window.default_MakerSuite);
-      }
-    },
-    true,
-  );
-
-  document.addEventListener('DOMContentLoaded', function () {
-    if (!capturedService && window.default_MakerSuite) {
-      scanNamespace(window.default_MakerSuite);
-    }
-  });
+  installServiceHook();
 })();

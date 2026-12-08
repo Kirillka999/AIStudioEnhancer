@@ -19,6 +19,8 @@ export interface AbTestBlockerStatus {
   hooked: boolean;
   enabled: boolean;
   interceptedCalls: number;
+  /** Status of `angular-di-hooks.js` (null if it did not load): which matchers wrapped/found services. */
+  angularHooks?: unknown;
 }
 
 class AbTestBlockerService {
@@ -104,6 +106,10 @@ class AbTestBlockerService {
 
   public getCachedStatus(): AbTestBlockerStatus {
     return { ...this.lastStatus };
+  }
+
+  public getLastStatus(): AbTestBlockerStatus {
+    return this.lastStatus;
   }
 
   public async refreshStatus(): Promise<AbTestBlockerStatus> {
