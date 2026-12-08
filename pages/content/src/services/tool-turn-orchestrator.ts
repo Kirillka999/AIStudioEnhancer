@@ -74,7 +74,7 @@ interface SettledToolCall {
  * a tool that ran and failed). Such calls never executed, so retrying beats reporting them to Gemini.
  */
 const CONNECTION_ERROR_RE =
-  /not connected to mcp server|networkerror|failed to fetch|failed to send message|econnrefused|connection (?:closed|lost|refused)/i;
+  /not connected to (?:mcp|any mcp) server|networkerror|failed to fetch|econnrefused|connection (?:closed|lost|refused)/i;
 
 /**
  * Unattended operation: a stalled turn retries by itself. Tools that could not reach the MCP server

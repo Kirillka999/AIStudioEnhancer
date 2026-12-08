@@ -353,7 +353,8 @@ class ContextBridge {
       }
     }
 
-    // If we get here, all retries failed
+    // If we get here, all retries failed. Without retries, surface the original error unchanged.
+    if (maxRetries === 0 && lastError) throw lastError;
     throw new Error(`Failed to send message after ${maxRetries} retries: ${lastError?.message}`);
   }
 

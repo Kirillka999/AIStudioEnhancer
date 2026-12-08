@@ -412,7 +412,9 @@ class McpClient {
         'background',
         'mcp:call-tool',
         { toolName, args, adapterName, timeoutMs },
-        { timeout: timeoutMs + 5_000 }
+        // Never auto-retry: tool calls are not idempotent (a failed call may still have run on the
+        // server), and a retried timeout would run the tool again. The orchestrator decides.
+        { timeout: timeoutMs + 5_000, retries: 0 }
       );
 
       logMessage(`[McpClient] Tool call successful: ${toolName}`);
@@ -499,11 +501,11 @@ class McpClient {
    */
   private isConnectionError(errorMessage: string): boolean {
     const connectionErrorPatterns = [
+      // Not /timeout/: a tool that exceeds its time limit says nothing about the connection
+      // (the background's own health check reports real drops).
       /connection refused/i,
       /econnrefused/i,
-      /timeout/i,
-      /etimedout/i,
-      /network error/i,
+      /network ?error/i,
       /server unavailable/i,
       /could not connect/i,
       /connection failed/i,
