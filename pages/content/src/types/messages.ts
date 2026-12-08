@@ -1,6 +1,6 @@
 /**
  * Message type definitions for MCP communication
- * 
+ *
  * These types ensure consistency between the context bridge, MCP client, and background script
  */
 
@@ -117,7 +117,7 @@ export interface HeartbeatResponseBroadcast {
 }
 
 // Message type union for better type safety
-export type McpMessageType = 
+export type McpMessageType =
   | 'mcp:call-tool'
   | 'mcp:get-connection-status'
   | 'mcp:get-tools'
@@ -168,7 +168,7 @@ export enum ErrorCategory {
   TOOL_ERROR = 'tool_error',
   VALIDATION_ERROR = 'validation_error',
   TIMEOUT_ERROR = 'timeout_error',
-  UNKNOWN_ERROR = 'unknown_error'
+  UNKNOWN_ERROR = 'unknown_error',
 }
 
 // Enhanced error structure
@@ -178,84 +178,4 @@ export interface McpError {
   code?: string | number;
   context?: Record<string, any>;
   timestamp: number;
-}
-
-// Message validation helpers
-export function isValidMessageType(type: string): type is McpMessageType {
-  const validTypes: McpMessageType[] = [
-    'mcp:call-tool',
-    'mcp:get-connection-status',
-    'mcp:get-tools',
-    'mcp:force-reconnect',
-    'mcp:get-server-config',
-    'mcp:update-server-config',
-    'mcp:heartbeat',
-    'connection:status-changed',
-    'mcp:tool-update',
-    'mcp:server-config-updated',
-    'mcp:heartbeat-response'
-  ];
-  
-  return validTypes.includes(type as McpMessageType);
-}
-
-export function createRequestMessage<T extends keyof McpMessageMap>(
-  type: T,
-  payload: McpMessageMap[T]['request'],
-  id?: string
-): RequestMessage<McpMessageMap[T]['request']> {
-  return {
-    type,
-    payload,
-    origin: 'content',
-    timestamp: Date.now(),
-    id: id || `msg_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`,
-    expectResponse: true
-  };
-}
-
-export function createResponseMessage<T extends keyof McpMessageMap>(
-  type: T,
-  payload: McpMessageMap[T]['response'],
-  originalMessage: RequestMessage,
-  success: boolean = true,
-  processingTime?: number
-): ResponseMessage<McpMessageMap[T]['response']> {
-  return {
-    type,
-    payload,
-    origin: 'background',
-    timestamp: Date.now(),
-    id: originalMessage.id,
-    success,
-    processingTime
-  };
-}
-
-export function createErrorResponse(
-  originalMessage: RequestMessage,
-  error: string | McpError,
-  processingTime?: number
-): ResponseMessage {
-  return {
-    type: originalMessage.type,
-    origin: 'background',
-    timestamp: Date.now(),
-    id: originalMessage.id,
-    error: typeof error === 'string' ? error : error.message,
-    success: false,
-    processingTime
-  };
-}
-
-export function createBroadcastMessage<T>(
-  type: McpMessageType,
-  payload: T
-): BaseMessage {
-  return {
-    type,
-    payload,
-    origin: 'background',
-    timestamp: Date.now()
-  };
 }

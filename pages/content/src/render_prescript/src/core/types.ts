@@ -25,8 +25,6 @@ export interface FunctionCallRendererConfig {
   enableStalledStreamDetection: boolean;
   stalledStreamTimeout: number;
   stalledStreamCheckInterval: number;
-    // CodeMirror content extraction
-  useCodeMirrorExtraction: boolean;
 }
 
 /**
@@ -67,24 +65,4 @@ export interface FunctionInfo {
  */
 export interface PartialParameterState {
   [paramName: string]: string;
-}
-
-/**
- * Interface for custom HTMLDivElement with added properties for auto-scrolling
- */
-export interface ParamValueElement extends HTMLDivElement {
-  _autoScrollToBottom?: () => void;
-  _autoScrollObserver?: MutationObserver;
-  _scrollTimeout?: number | null;
-  _userHasScrolled?: boolean;
-  _scrollListener?: EventListener;
-}
-
-/**
- * Stabilized block information
- */
-export interface StabilizedBlock {
-  block: HTMLDivElement;
-  placeholder: HTMLDivElement;
-  originalStyles: Partial<CSSStyleDeclaration>;
 }

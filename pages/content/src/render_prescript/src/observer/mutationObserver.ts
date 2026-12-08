@@ -138,9 +138,8 @@ const nonToolText = new WeakMap<Element, string>();
 export const checkForUnprocessedFunctionCalls = (): number => {
   let processedCount = 0;
 
-  // Sites that swap a code block's element after hydration (ChatGPT renders a placeholder, then the
-  // final data-code-block node) leave the first card behind with no source; the new node gets its own
-  // card below, so drop cards whose source is gone. Multi-call cards use `${blockId}-s${i}`.
+  // If the host re-renders a code block (replacing its element), the old card is left with no source;
+  // the new node gets its own card below, so drop cards whose source is gone. Multi-call cards use `${blockId}-s${i}`.
   document.querySelectorAll<HTMLElement>('.function-block[data-block-id^="block-"]').forEach(card => {
     // Fast path: the card's own source is still attached. Only fall back to the document-wide
     // query (O(DOM) per card) when it isn't, e.g. the site replaced it with a same-id node.

@@ -13,15 +13,12 @@ import {
   stopFunctionResultMonitoring,
   initializeFunctionResultObserver,
   processUpdateQueue,
-  checkStreamingUpdates,
   checkStalledStreams,
   detectPreExistingIncompleteBlocks,
   startStalledStreamDetection,
   updateStalledStreamTimeoutConfig,
 } from './observer/index';
 import {
-  renderFunctionCall,
-  renderedFunctionBlocks,
   setCardExecutionState,
   setCardExecutionResult,
   type CardExecutionState,
@@ -29,9 +26,6 @@ import {
 } from './renderer/index';
 import { runStorageCleanup } from './mcpexecute/storage';
 import { createLogger } from '@extension/shared/lib/logger';
-// Import the website-specific components
-// import { initPerplexityComponents } from './websites_components/perplexity';
-// import { initGrokComponents } from './websites_components/grok';
 
 // Ensure styles are injected only once
 
@@ -70,19 +64,6 @@ const initializeRenderer = () => {
     processFunctionResults(); // Initial processing of existing function results
   }
 
-  // Register the global event listener for function call rendering before starting the observer
-  // document.addEventListener('render-function-call', (event: Event) => {
-  //     const customEvent = event as CustomEvent;
-  //     if (customEvent.detail && customEvent.detail.element) {
-  //         if (CONFIG.debug) {
-  //             logger.debug('Custom render event triggered', customEvent.detail);
-  //         }
-
-  //         // Attempt to render this function call
-  //         renderFunctionCall(customEvent.detail.element, { current: false });
-  //     }
-  // });
-
   // Initialize the mutation observer
   initializeObserver(); // Start the main MutationObserver
   startDirectMonitoring(); // Start direct monitoring if enabled
@@ -94,18 +75,6 @@ const initializeRenderer = () => {
 
   // Make sure stalled stream detection is explicitly started
   startStalledStreamDetection();
-
-  // // Initialize website-specific components
-  // // Check if we're on Perplexity website
-  // if (window.location.href.includes('perplexity.ai')) {
-  //     logger.debug("Initializing Perplexity-specific components");
-  //     initPerplexityComponents();
-  // }
-  // // Check if we're on Grok website
-  // else if (window.location.href.includes('grok.x.ai') || window.location.href.includes('grok.ai')) {
-  //     logger.debug("Initializing Grok-specific components");
-  //     initGrokComponents();
-  // }
 
   logger.debug('Function call renderer initialized with improved parameter extraction and streaming support.');
 };

@@ -11,9 +11,7 @@ import { mcpClient } from './core/mcp-client';
 import { eventBus } from './events/event-bus';
 import type { ConnectionStatus } from './types/stores';
 import { useConnectionStore } from './stores/connection.store';
-import { useUIStore } from './stores/ui.store';
 import { useConfigStore } from './stores/config.store';
-import { useAdapterStore } from './stores/adapter.store';
 import { initializeLogger } from '@extension/shared/lib/logger';
 
 // Import the new initialization system
@@ -28,8 +26,6 @@ import {
   checkForUnprocessedFunctionCalls,
   configureFunctionCallRenderer,
 } from '@src/render_prescript/src/index';
-
-// Legacy adapter registry has been removed - functionality moved to new architecture
 
 // Import the automation service
 import { initializeAllServices, cleanupAllServices } from './services';
@@ -66,9 +62,6 @@ if (import.meta.env.MODE === 'development') {
   }
 })();
 
-// Legacy adapter initialization has been moved to the new plugin system in Session 10
-// Adapter initialization is now handled automatically by the plugin registry during applicationInit()
-
 // Initialize the new application architecture (Session 10)
 (async function initializeNewArchitecture() {
   try {
@@ -98,21 +91,11 @@ if (import.meta.env.MODE === 'development') {
 
     logMessage('Application initialized successfully with Session 10 architecture');
 
-    // Expose plugin registry globally for adapter access
-    try {
-      const { pluginRegistry } = await import('./plugins/plugin-registry');
-      (window as any).pluginRegistry = pluginRegistry;
-      logMessage('Plugin registry exposed on window.pluginRegistry');
-    } catch (pluginError) {
-      logger.warn('Failed to expose plugin registry globally:', pluginError);
-    }
-
     // Expose initialization utilities for debugging
     if (process.env.NODE_ENV === 'development') {
       (window as any).appInitUtils = initializationUtils;
       logMessage('Initialization utilities exposed on window.appInitUtils');
     }
-
   } catch (error) {
     logger.error('Failed to initialize application with Session 10 architecture:', error);
 
@@ -132,18 +115,6 @@ if (import.meta.env.MODE === 'development') {
 eventBus.on('connection:status-changed', ({ status }: { status: ConnectionStatus }) => {
   const isConnected = status === 'connected';
   logMessage(`[Content Script] MCP connection status changed: ${isConnected ? 'Connected' : 'Disconnected'}`);
-
-  // Update the current adapter via the new plugin system
-  const adapterStore = useAdapterStore.getState();
-  const currentAdapterReg = adapterStore.getActiveAdapter();
-  if (currentAdapterReg && currentAdapterReg.instance) {
-    // Emit adapter connection status update event
-    eventBus.emit('adapter:connection-status-changed', { 
-      isConnected, 
-      adapterId: adapterStore.activeAdapterName 
-    });
-    (window as any).mcpAdapter = currentAdapterReg.instance;
-  }
 });
 
 // Improved initialization strategy for the function call renderer
@@ -201,17 +172,17 @@ function handleVersionUpdate(message: any, sendResponse: (response: any) => void
   try {
     const { oldVersion, newVersion, timestamp } = message.data;
     logger.debug(`Extension updated from ${oldVersion} to ${newVersion}`);
-    
+
     // Update config store with new version
     const configStore = useConfigStore.getState();
-    configStore.setUserProperties({ 
+    configStore.setUserProperties({
       extensionVersion: newVersion,
-      lastActiveDate: new Date().toISOString()
+      lastActiveDate: new Date().toISOString(),
     });
-    
+
     // Emit version update event
     eventBus.emit('app:version-updated', { oldVersion, newVersion, timestamp });
-    
+
     sendResponse({ success: true, timestamp: Date.now() });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -223,18 +194,13 @@ function handleVersionUpdate(message: any, sendResponse: (response: any) => void
 // Listen for messages from the background script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   logMessage(`Message received in content script: ${JSON.stringify(message)}`); // Log all incoming messages
-  
-  // Use the new plugin system to get current adapter
-  const adapterStore = useAdapterStore.getState();
-  const currentAdapterReg = adapterStore.getActiveAdapter();
-  const adapter = currentAdapterReg?.instance;
 
   if (message.command === 'getStats') {
     sendResponse({
       success: true,
       stats: {
         mcpConnected: useConnectionStore.getState().status === 'connected',
-        activeSite: adapter?.name || 'Unknown',
+        activeSite: 'Google AI Studio',
       },
     });
   } else if (message.command === 'toggleSidebar') {
@@ -319,17 +285,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // Handle page unload to clean up resources (Session 10)
 window.addEventListener('beforeunload', async () => {
   logMessage('Page unloading - starting comprehensive cleanup...');
-  
+
   try {
     // Cleanup all services first
     await cleanupAllServices();
-    
+
     // Use the comprehensive cleanup from Session 10
     await applicationCleanup();
-    
-    // Legacy adapter cleanup is now handled by the plugin system cleanup
-    // The applicationCleanup() already handles all plugin cleanup
-    
+
     logMessage('Comprehensive cleanup completed');
   } catch (error) {
     logger.error('Error during comprehensive cleanup:', error);
@@ -339,13 +302,3 @@ window.addEventListener('beforeunload', async () => {
 // Expose mcpClient to the global window object for renderer or debugging access
 (window as any).mcpClient = mcpClient;
 logger.debug('[Content Script] mcpClient exposed to window object for renderer use.');
-
-// Set the current adapter to global window object using the new plugin system
-const adapterStore = useAdapterStore.getState();
-const currentAdapterReg = adapterStore.getActiveAdapter();
-if (currentAdapterReg && currentAdapterReg.instance) {
-  (window as any).mcpAdapter = currentAdapterReg.instance;
-  logger.debug(`Current adapter (${currentAdapterReg.plugin.name}) exposed to window object as mcpAdapter.`);
-} else {
-  logger.debug('[Content Script] No active adapter found to expose to window object.');
-}

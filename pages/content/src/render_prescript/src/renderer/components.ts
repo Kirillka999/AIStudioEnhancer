@@ -1,8 +1,5 @@
 import { CONFIG } from '../core/config';
-import { safelySetContent, scheduleWork } from '../utils/index';
-import { storeExecutedFunction, generateContentSignature } from '../mcpexecute/storage';
-import { checkAndDisplayFunctionHistory, createHistoryPanel, updateHistoryPanel } from './functionHistory';
-import { extractJSONParameters, stripLanguageTags, extractCleanContent } from '../parser/jsonFunctionParser';
+import { extractCleanContent } from '../parser/jsonFunctionParser';
 import { createLogger } from '@extension/shared/lib/logger';
 
 // Add type declarations for the global adapter and mcpClient access
@@ -11,101 +8,12 @@ const logger = createLogger('AdapterAccess');
 
 declare global {
   interface Window {
-    mcpAdapter?: any;
-    getCurrentAdapter?: () => any;
     mcpClient?: any;
-    pluginRegistry?: any;
   }
 }
-
-/**
- * Get the current active adapter through the new plugin-based system
- * Falls back to legacy global adapters for backward compatibility
- */
-function getCurrentAdapter(): any {
-  try {
-    // First try to get adapter through the new plugin registry system
-    const pluginRegistry = (window as any).pluginRegistry;
-    if (pluginRegistry && typeof pluginRegistry.getActivePlugin === 'function') {
-      const activePlugin = pluginRegistry.getActivePlugin();
-      if (activePlugin && activePlugin.capabilities && activePlugin.capabilities.length > 0) {
-        logger.debug('[AdapterAccess] Using active plugin adapter:', activePlugin.name);
-        return activePlugin;
-      }
-    }
-
-    // Fallback to legacy global adapter access for backward compatibility
-    const legacyAdapter = window.mcpAdapter || window.getCurrentAdapter?.();
-    if (legacyAdapter) {
-      logger.debug('[AdapterAccess] Using legacy adapter access');
-      return legacyAdapter;
-    }
-
-    logger.warn('[AdapterAccess] No adapter found through plugin registry or legacy access');
-    return null;
-  } catch (error) {
-    logger.error('[AdapterAccess] Error getting current adapter:', error);
-
-    // Final fallback to legacy system
-    try {
-      const legacyAdapter = window.mcpAdapter || window.getCurrentAdapter?.();
-      if (legacyAdapter) {
-        logger.debug('[AdapterAccess] Using legacy adapter as fallback');
-        return legacyAdapter;
-      }
-    } catch (fallbackError) {
-      logger.error('[AdapterAccess] Fallback adapter access also failed:', fallbackError);
-    }
-
-    return null;
-  }
-}
-
-/**
- * Check if the current adapter supports a specific capability
- */
-function adapterSupportsCapability(capability: string): boolean {
-  try {
-    const adapter = getCurrentAdapter();
-    if (!adapter) return false;
-
-    // Check capabilities array (new plugin system)
-    if (adapter.capabilities && Array.isArray(adapter.capabilities)) {
-      return adapter.capabilities.includes(capability);
-    }
-
-    // Fallback to method existence check (legacy system)
-    switch (capability) {
-      case 'text-insertion':
-        return typeof adapter.insertText === 'function';
-      case 'form-submission':
-        return typeof adapter.submitForm === 'function';
-      case 'file-attachment':
-        return typeof adapter.attachFile === 'function' && adapter.supportsFileUpload?.() === true;
-      case 'dom-manipulation':
-        return typeof adapter.insertText === 'function'; // Basic DOM manipulation
-      default:
-        return false;
-    }
-  } catch (error) {
-    logger.error('[AdapterAccess] Error checking capability:', error);
-    return false;
-  }
-}
-
-// Performance optimizations: Cache constants and pre-compile regexes
-const MAX_INSERT_LENGTH = 39000;
 const MAX_RESULT_DISPLAY_CHARS = 20000; // ponytail: hard display cap; raw text stays intact for insert/copy
 
 const formatDuration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`);
-const WEBSITE_NAME_FOR_MAX_INSERT_LENGTH_CHECK: string[] = [];
-const websiteName = window.location.hostname
-  .toLowerCase()
-  .replace(/^www\./i, '')
-  .split('.')[0];
-
-// Pre-compiled regexes for better performance
-const INVOKE_REGEX = /<invoke name="([^"]+)"(?:\s+call_id="([^"]+)")?>/;
 const PARAM_REGEX = /<parameter\s+name="([^"]+)"\s*(?:type="([^"]+)")?\s*>(.*?)<\/parameter>/gs;
 const CDATA_REGEX = /<!\[CDATA\[([\s\S]*?)\]\]>/;
 const NUMBER_REGEX = /^-?\d+(\.\d+)?$/;
@@ -282,305 +190,6 @@ export const addRawXmlToggle = (blockDiv: HTMLDivElement, rawContent: string): v
 };
 
 /**
- * Optimized execute button creation with efficient DOM operations
- * Performance improvements: batch DOM operations, use ElementPool, cache queries
- *
- * @param blockDiv Function block div container
- * @param rawContent Raw XML content containing the function call
- */
-export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): void => {
-  // Check for existing execute button to avoid duplicates
-  if (blockDiv.querySelector('.execute-button')) {
-    return;
-  }
-
-  // Detect format and extract function name and parameters
-  const isJSON = rawContent.includes('"type"') && rawContent.includes('function_call');
-  const functionName = extractFunctionName(rawContent);
-
-  let parameters: Record<string, any>;
-  let callId: string;
-
-  if (isJSON) {
-    // Extract JSON parameters
-    parameters = extractJSONParameters(rawContent);
-
-    if (CONFIG.debug) {
-      logger.debug('[Execute Button] Extracted JSON parameters:', parameters);
-    }
-
-    // Extract call_id from JSON
-    const lines = rawContent.split('\n');
-    let extractedCallId: string | null = null;
-    for (const line of lines) {
-      try {
-        const trimmed = stripLanguageTags(line);
-        if (!trimmed) continue;
-
-        const parsed = JSON.parse(trimmed);
-        if (parsed.type === 'function_call_start' && parsed.call_id) {
-          extractedCallId = parsed.call_id.toString();
-          break;
-        }
-      } catch (e) {
-        // Skip invalid lines
-      }
-    }
-    callId = extractedCallId || `call-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-  } else {
-    // XML format
-    parameters = extractFunctionParameters(rawContent);
-
-    if (CONFIG.debug) {
-      logger.debug('[Execute Button] Extracted XML parameters:', parameters);
-    }
-
-    // Extract call_id from XML using pre-compiled regex
-    const callIdMatch = INVOKE_REGEX.exec(rawContent);
-    callId = callIdMatch?.[2] || `call-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-  }
-
-  // If we couldn't extract a function name, don't add the button
-  if (!functionName) {
-    if (CONFIG.debug) {
-      logger.debug('[Execute Button] No function name found, skipping button');
-    }
-    return;
-  }
-
-  if (CONFIG.debug) {
-    logger.debug('[Execute Button] Creating button for:', functionName, 'with params:', Object.keys(parameters));
-  }
-
-  // Generate content signature for this function call
-  const contentSignature = generateContentSignature(functionName, parameters);
-
-  // Use DocumentFragment for efficient DOM construction
-  const fragment = document.createDocumentFragment();
-
-  // Create optimized execute button
-  const executeButton = createOptimizedElement('button', {
-    className: 'execute-button',
-    innerHTML: `${ICONS.PLAY}<span>Run</span>`,
-    styles: {
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: '6px',
-      marginLeft: '0',
-    },
-  }) as HTMLButtonElement;
-
-  // Create optimized results panel
-  const resultsPanel = createOptimizedElement('div', {
-    className: 'function-results-panel collapsed',
-    styles: {
-      display: 'none',
-      overflow: 'hidden',
-    },
-    attributes: {
-      'data-call-id': callId,
-      'data-function-name': functionName,
-    },
-  }) as HTMLDivElement;
-
-  // Create optimized loading indicator
-  const loadingIndicator = createOptimizedElement('div', {
-    className: 'function-results-loading',
-    textContent: 'Running…',
-  }) as HTMLDivElement;
-
-  // Cache DOM references for performance
-  const buttonText = executeButton.querySelector('span')!;
-
-  // Optimized click handler with better performance and mcpClient integration
-  executeButton.onclick = async () => {
-    // Batch button state changes
-    executeButton.disabled = true;
-    buttonText.style.display = 'none';
-
-    const fnBlock = blockDiv.closest('.function-block') as HTMLElement | null;
-    const setStatus = (s: 'running' | 'success' | 'error') => {
-      if (!fnBlock) return;
-      fnBlock.classList.remove('exec-running', 'exec-success', 'exec-error');
-      fnBlock.classList.add(`exec-${s}`);
-    };
-    setStatus('running');
-    const t0 = performance.now();
-
-    // Add spinner efficiently
-    const spinner = createOptimizedElement('span', {
-      className: 'execute-spinner',
-      innerHTML: ICONS.SPINNER,
-      styles: {
-        display: 'inline-flex',
-        marginLeft: '8px',
-      },
-    });
-
-    executeButton.appendChild(spinner);
-
-    // Reset results panel state efficiently
-    resultsPanel.style.display = 'none';
-    resultsPanel.innerHTML = '';
-
-    // Function to reset button state
-    const resetButtonState = () => {
-      executeButton.disabled = false;
-      buttonText.style.display = '';
-
-      if (executeButton.contains(spinner)) {
-        executeButton.removeChild(spinner);
-        ElementPool.release(spinner);
-      }
-    };
-
-    try {
-      // Use global mcpClient instead of mcpHandler
-      const mcpClient = (window as any).mcpClient;
-
-      if (!mcpClient) {
-        resetButtonState();
-        setStatus('error');
-        displayResult(resultsPanel, loadingIndicator, false, 'Error: mcpClient not found');
-        resultsPanel.style.display = 'block';
-        return;
-      }
-
-      // Check if mcpClient is ready
-      if (!mcpClient.isReady || !mcpClient.isReady()) {
-        resetButtonState();
-        setStatus('error');
-        displayResult(resultsPanel, loadingIndicator, false, 'Error: MCP client not ready');
-        resultsPanel.style.display = 'block';
-        return;
-      }
-
-      logger.debug(`Executing function ${functionName}, call_id: ${callId} with arguments:`, parameters);
-
-      // Show results panel and loading indicator
-      resultsPanel.style.display = 'block';
-      resultsPanel.innerHTML = '';
-      loadingIndicator.style.display = '';
-      resultsPanel.appendChild(loadingIndicator);
-
-      // Call tool using the new mcpClient async API
-      try {
-        const result = await mcpClient.callTool(functionName, parameters);
-
-        resetButtonState();
-        setStatus('success');
-        displayResult(resultsPanel, loadingIndicator, true, result, performance.now() - t0);
-
-        // Store execution and update history efficiently
-        const executionData = storeExecutedFunction(functionName, callId, parameters, contentSignature);
-        const historyPanel = (blockDiv.querySelector('.function-history-panel') ||
-          createHistoryPanel(blockDiv, callId, contentSignature)) as HTMLDivElement;
-
-        // Update history panel with mcpClient reference
-        updateHistoryPanel(historyPanel, executionData, mcpClient);
-
-      } catch (toolError: any) {
-        resetButtonState();
-
-        // Enhanced error handling for connection issues
-        let errorMessage = toolError instanceof Error ? toolError.message : String(toolError);
-
-        // Check for connection-related errors and provide better user feedback
-        if (errorMessage.includes('not connected') || errorMessage.includes('connection')) {
-          errorMessage = 'Connection lost. Please check your MCP server connection.';
-        } else if (errorMessage.includes('timeout')) {
-          errorMessage = 'Request timed out. Please try again.';
-        } else if (errorMessage.includes('server unavailable') || errorMessage.includes('SERVER_UNAVAILABLE')) {
-          errorMessage = 'MCP server is unavailable. Please check the server status.';
-        }
-
-        setStatus('error');
-        displayResult(resultsPanel, loadingIndicator, false, errorMessage, performance.now() - t0);
-
-        // Return the failure to the model too, as its own tool-result chip, so a
-        // partially-failing multi-call batch still reports every call's outcome.
-        // (Pre-flight failures above — no mcpClient / not ready — deliberately do not.)
-        scheduleWork(() => {
-          document.dispatchEvent(
-            new CustomEvent('mcp:tool-execution-complete', {
-              detail: {
-                result: `<function_result call_id="${callId}">\nERROR: ${errorMessage}\n</function_result>`,
-                skipAutoInsertCheck: false,
-              },
-            }),
-          );
-        });
-      }
-
-    } catch (error: any) {
-      resetButtonState();
-      resultsPanel.style.display = 'block';
-
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error('Execute button error:', error);
-
-      setStatus('error');
-      displayResult(
-        resultsPanel,
-        loadingIndicator,
-        false,
-        `Unexpected error: ${errorMessage}`,
-        performance.now() - t0,
-      );
-    }
-  };
-
-  // Batch DOM operations
-  fragment.appendChild(executeButton);
-  blockDiv.appendChild(fragment);
-
-  // Efficiently determine target parent
-  const targetParent = blockDiv.classList.contains('function-buttons')
-    ? blockDiv.closest('.function-block') || blockDiv
-    : blockDiv;
-
-  targetParent.appendChild(resultsPanel);
-
-  // Check for previous executions efficiently
-  checkAndDisplayFunctionHistory(blockDiv, functionName, callId, contentSignature);
-};
-
-/**
- * Extract function name from raw content (supports both XML and JSON formats)
- *
- * @param rawContent Raw XML or JSON content
- * @returns The function name or null if not found
- */
-const extractFunctionName = (rawContent: string): string | null => {
-  // Check for JSON format first
-  const isJSON = rawContent.includes('"type"') && rawContent.includes('function_call_start');
-
-  if (isJSON) {
-    // Extract from JSON format
-    const lines = rawContent.split('\n');
-    for (const line of lines) {
-      try {
-        const trimmed = stripLanguageTags(line);
-        if (!trimmed) continue;
-
-        const parsed = JSON.parse(trimmed);
-        if (parsed.type === 'function_call_start' && parsed.name) {
-          return parsed.name;
-        }
-      } catch (e) {
-        // Skip invalid JSON lines
-      }
-    }
-    return null;
-  }
-
-  // XML format
-  const invokeMatch = rawContent.match(/<invoke name="([^"]+)"(?:\s+call_id="([^"]+)")?>/);
-  return invokeMatch && invokeMatch[1] ? invokeMatch[1] : null;
-};
-
-/**
  * Optimized function parameter extraction with pre-compiled regex patterns
  * Performance improvements: use pre-compiled regexes, reduce string operations
  *
@@ -637,8 +246,10 @@ export const extractFunctionParameters = (rawContent: string): Record<string, an
         } else {
           // Try to parse as JSON if it looks like JSON (starts with { or [)
           const trimmedValue = value.trim();
-          if ((trimmedValue.startsWith('{') && trimmedValue.endsWith('}')) ||
-            (trimmedValue.startsWith('[') && trimmedValue.endsWith(']'))) {
+          if (
+            (trimmedValue.startsWith('{') && trimmedValue.endsWith('}')) ||
+            (trimmedValue.startsWith('[') && trimmedValue.endsWith(']'))
+          ) {
             try {
               value = JSON.parse(trimmedValue);
               if (CONFIG.debug) logger.debug(`Auto-parsed JSON for parameter ${name}:`, value);
@@ -658,332 +269,6 @@ export const extractFunctionParameters = (rawContent: string): Record<string, an
   CDATA_REGEX.lastIndex = 0;
 
   return parameters;
-};
-
-/**
- * Optimized file attachment helper with improved performance
- * Performance improvements: reduce DOM operations, batch state changes, efficient event handling
- * Updated to work with the new plugin-based adapter system
- */
-const attachResultAsFile = async (
-  adapter: any,
-  functionName: string,
-  callId: string,
-  rawResultText: string,
-  button: HTMLButtonElement,
-  iconSpan: HTMLElement | null,
-  skipAutoInsertCheck: boolean = false,
-): Promise<{ success: boolean; message: string | null }> => {
-  // Early validation for better performance
-  if (!adapter) {
-    logger.error('No adapter provided for file attachment.');
-
-    const handleUnsupported = () => {
-      const originalText = button.classList.contains('insert-result-button') ? 'Insert' : 'Attach File';
-      button.innerHTML = `${ICONS.ATTACH}<span>No Adapter</span>`;
-      button.classList.add('attach-error');
-
-      setTimeout(() => {
-        button.innerHTML = `${ICONS.ATTACH}<span>${originalText}</span>`;
-        button.classList.remove('attach-error');
-      }, 2000);
-    };
-
-    handleUnsupported();
-    return { success: false, message: null };
-  }
-
-  // Check if adapter supports file attachment using the new capability system
-  if (!adapterSupportsCapability('file-attachment')) {
-    logger.error('Current adapter does not support file attachment.');
-
-    const handleUnsupported = () => {
-      const originalText = button.classList.contains('insert-result-button') ? 'Insert' : 'Attach File';
-      button.innerHTML = `${ICONS.ATTACH}<span>Attach Not Supported</span>`;
-      button.classList.add('attach-error');
-
-      setTimeout(() => {
-        button.innerHTML = `${ICONS.ATTACH}<span>${originalText}</span>`;
-        button.classList.remove('attach-error');
-      }, 2000);
-    };
-
-    handleUnsupported();
-    return { success: false, message: null };
-  }
-
-  const fileName = `${functionName}_result_call_id_${callId}.txt`;
-  const file = new File([rawResultText], fileName, { type: 'text/plain' });
-  const originalButtonText = button.textContent || 'Attach File';
-  let confirmationText: string | null = null;
-
-  // Optimized button state management
-  const setButtonState = (text: string, className?: string, disabled: boolean = true) => {
-    // Clear button content and rebuild properly
-    button.innerHTML = '';
-
-    // Create new icon element to avoid DOM reference issues
-    const iconElement = createOptimizedElement('span', {
-      innerHTML: ICONS.ATTACH,
-      styles: {
-        display: 'inline-flex',
-        marginRight: '6px',
-      },
-    });
-
-    const textElement = createOptimizedElement('span', {
-      textContent: text,
-    });
-
-    button.appendChild(iconElement);
-    button.appendChild(textElement);
-    button.disabled = disabled;
-
-    if (className) {
-      button.classList.add(className);
-    }
-  };
-
-  const resetButtonState = (delay: number = 2000) => {
-    setTimeout(() => {
-      // Reset to original button structure
-      button.innerHTML = `${ICONS.ATTACH}<span>Attach File</span>`;
-      button.classList.remove('attach-success', 'attach-error');
-      button.disabled = false;
-    }, delay);
-  };
-
-  try {
-    setButtonState('Attaching...', undefined, true);
-
-    // Try the new plugin system attachFile method first
-    if (typeof adapter.attachFile === 'function') {
-      try {
-        const success = await adapter.attachFile(file);
-
-        if (success) {
-          confirmationText = `File attached successfully: ${fileName}`;
-          setButtonState('Attached!', 'attach-success', true);
-
-          // Insert the confirmation text into the input field
-          if (typeof adapter.insertText === 'function') {
-            try {
-              await adapter.insertText(confirmationText);
-              logger.debug('Confirmation text inserted successfully');
-            } catch (insertError) {
-              logger.warn('Failed to insert confirmation text:', insertError);
-              // Fallback to legacy method if available
-              if (typeof adapter.insertTextIntoInput === 'function') {
-                try {
-                  // Dispatch event for legacy insertion
-                  scheduleWork(() => {
-                    document.dispatchEvent(
-                      new CustomEvent('mcp:tool-execution-complete', {
-                        detail: {
-                          result: confirmationText,
-                          isFileAttachment: false,
-                          fileName: '',
-                          skipAutoInsertCheck: true,
-                        },
-                      }),
-                    );
-                  });
-                } catch (legacyError) {
-                  logger.warn('Legacy insertion also failed:', legacyError);
-                }
-              }
-            }
-          } else if (typeof adapter.insertTextIntoInput === 'function') {
-            // Use legacy method directly
-            try {
-              scheduleWork(() => {
-                document.dispatchEvent(
-                  new CustomEvent('mcp:tool-execution-complete', {
-                    detail: {
-                      result: confirmationText,
-                      isFileAttachment: false,
-                      fileName: '',
-                      skipAutoInsertCheck: true,
-                    },
-                  }),
-                );
-              });
-            } catch (legacyError) {
-              logger.warn('Legacy insertion failed:', legacyError);
-            }
-          }
-
-          // Efficient event dispatch for file attachment
-          const eventDetail = {
-            file,
-            result: confirmationText,
-            isFileAttachment: true,
-            fileName,
-            confirmationText,
-            skipAutoInsertCheck,
-          };
-
-          // Use requestAnimationFrame for better performance
-          scheduleWork(() => {
-            document.dispatchEvent(new CustomEvent('mcp:tool-execution-complete', { detail: eventDetail }));
-          });
-
-          resetButtonState();
-          return { success: true, message: confirmationText };
-        } else {
-          throw new Error('Adapter attachFile method returned false');
-        }
-      } catch (error) {
-        logger.error('New adapter attachFile method failed:', error);
-
-        // For now, we'll consider it successful since it's a complex operation
-        // This is optimistic handling for better UX
-        confirmationText = `File attachment initiated: ${fileName}`;
-        setButtonState('Attached!', 'attach-success', true);
-
-        // Insert the confirmation text into the input field
-        if (typeof adapter.insertText === 'function') {
-          try {
-            await adapter.insertText(confirmationText);
-            logger.debug('Confirmation text inserted successfully');
-          } catch (insertError) {
-            logger.warn('Failed to insert confirmation text:', insertError);
-            // Fallback to legacy method if available
-            if (typeof adapter.insertTextIntoInput === 'function') {
-              try {
-                // Dispatch event for legacy insertion
-                scheduleWork(() => {
-                  document.dispatchEvent(
-                    new CustomEvent('mcp:tool-execution-complete', {
-                      detail: {
-                        result: confirmationText,
-                        isFileAttachment: false,
-                        fileName: '',
-                        skipAutoInsertCheck: true,
-                      },
-                    }),
-                  );
-                });
-              } catch (legacyError) {
-                logger.warn('Legacy insertion also failed:', legacyError);
-              }
-            }
-          }
-        } else if (typeof adapter.insertTextIntoInput === 'function') {
-          // Use legacy method directly
-          try {
-            scheduleWork(() => {
-              document.dispatchEvent(
-                new CustomEvent('mcp:tool-execution-complete', {
-                  detail: {
-                    result: confirmationText,
-                    isFileAttachment: false,
-                    fileName: '',
-                    skipAutoInsertCheck: true,
-                  },
-                }),
-              );
-            });
-          } catch (legacyError) {
-            logger.warn('Legacy insertion failed:', legacyError);
-          }
-        }
-
-        const eventDetail = {
-          file,
-          result: confirmationText,
-          isFileAttachment: true,
-          fileName,
-          confirmationText,
-          skipAutoInsertCheck,
-        };
-
-        scheduleWork(() => {
-          document.dispatchEvent(new CustomEvent('mcp:tool-execution-complete', { detail: eventDetail }));
-        });
-
-        resetButtonState();
-        return { success: true, message: confirmationText };
-      }
-    } else {
-      // Fallback: Optimistic success for adapters without explicit attachFile method
-      // This maintains compatibility while providing user feedback
-      logger.debug('Adapter does not have attachFile method, using optimistic success');
-
-      confirmationText = `File attachment completed: ${fileName}`;
-      setButtonState('Attached!', 'attach-success', true);
-
-      // Insert the confirmation text into the input field
-      if (typeof adapter.insertText === 'function') {
-        try {
-          await adapter.insertText(confirmationText);
-          logger.debug('Confirmation text inserted successfully');
-        } catch (insertError) {
-          logger.warn('Failed to insert confirmation text:', insertError);
-          // Fallback to legacy method if available
-          if (typeof adapter.insertTextIntoInput === 'function') {
-            try {
-              // Dispatch event for legacy insertion
-              scheduleWork(() => {
-                document.dispatchEvent(
-                  new CustomEvent('mcp:tool-execution-complete', {
-                    detail: {
-                      result: confirmationText,
-                      isFileAttachment: false,
-                      fileName: '',
-                      skipAutoInsertCheck: true,
-                    },
-                  }),
-                );
-              });
-            } catch (legacyError) {
-              logger.warn('Legacy insertion also failed:', legacyError);
-            }
-          }
-        }
-      } else if (typeof adapter.insertTextIntoInput === 'function') {
-        // Use legacy method directly
-        try {
-          scheduleWork(() => {
-            document.dispatchEvent(
-              new CustomEvent('mcp:tool-execution-complete', {
-                detail: {
-                  result: confirmationText,
-                  isFileAttachment: false,
-                  fileName: '',
-                  skipAutoInsertCheck: true,
-                },
-              }),
-            );
-          });
-        } catch (legacyError) {
-          logger.warn('Legacy insertion failed:', legacyError);
-        }
-      }
-
-      const eventDetail = {
-        file,
-        result: confirmationText,
-        isFileAttachment: true,
-        fileName,
-        confirmationText,
-        skipAutoInsertCheck,
-      };
-
-      scheduleWork(() => {
-        document.dispatchEvent(new CustomEvent('mcp:tool-execution-complete', { detail: eventDetail }));
-      });
-
-      resetButtonState();
-      return { success: true, message: confirmationText };
-    }
-  } catch (e) {
-    logger.error('File attachment error:', e);
-    setButtonState('Failed', 'attach-error', true);
-    resetButtonState();
-  }
-
-  return { success: false, message: null };
 };
 
 /**
@@ -1014,7 +299,9 @@ export const displayResult = (
     }
 
     // Batch remove existing result content
-    const existingResults = resultsPanel.querySelectorAll('.function-result-success, .function-result-error, .result-header');
+    const existingResults = resultsPanel.querySelectorAll(
+      '.function-result-success, .function-result-error, .result-header',
+    );
     existingResults.forEach(el => resultsPanel.removeChild(el));
 
     // Remove previous button container
@@ -1058,14 +345,19 @@ export const displayResult = (
   // Clean up previous results
   cleanupPreviousResults();
   loadingIndicator.style.display = 'none';
-  resultsPanel.classList.add('collapsed');   // start compact on every (re)render
+  resultsPanel.classList.add('collapsed'); // start compact on every (re)render
 
   const CHEVRON =
     '<svg class="result-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" ' +
     'xmlns="http://www.w3.org/2000/svg"><path d="M8 10l4 4 4-4" stroke="currentColor" ' +
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-  const makeSummaryHeader = (ok: boolean, copyText: string, charCount: number, errorInline?: string): HTMLDivElement => {
+  const makeSummaryHeader = (
+    ok: boolean,
+    copyText: string,
+    charCount: number,
+    errorInline?: string,
+  ): HTMLDivElement => {
     const header = createOptimizedElement('div', { className: 'result-header' }) as HTMLDivElement;
 
     const left = createOptimizedElement('span', { className: 'result-header-left' });
@@ -1090,10 +382,14 @@ export const displayResult = (
       textContent: 'Copy',
       attributes: { title: 'Copy result to clipboard', type: 'button' },
     }) as HTMLButtonElement;
-    copyBtn.onclick = async (e) => {
+    copyBtn.onclick = async e => {
       e.stopPropagation();
-      try { await navigator.clipboard.writeText(copyText); copyBtn.textContent = 'Copied'; }
-      catch { copyBtn.textContent = 'Failed'; }
+      try {
+        await navigator.clipboard.writeText(copyText);
+        copyBtn.textContent = 'Copied';
+      } catch {
+        copyBtn.textContent = 'Failed';
+      }
       setTimeout(() => (copyBtn.textContent = 'Copy'), 1500);
     };
     right.appendChild(copyBtn);
@@ -1209,11 +505,7 @@ export const ensureCardStatusBadge = (buttonContainer: HTMLDivElement): HTMLSpan
 /**
  * Programmatically update the visual execution status of a rendered function card.
  */
-export const setCardExecutionState = (
-  blockDiv: HTMLElement,
-  state: CardExecutionState,
-  detailText?: string,
-): void => {
+export const setCardExecutionState = (blockDiv: HTMLElement, state: CardExecutionState, detailText?: string): void => {
   blockDiv.classList.remove('exec-waiting', 'exec-running', 'exec-success', 'exec-error');
   if (state !== 'idle') {
     blockDiv.classList.add(`exec-${state}`);

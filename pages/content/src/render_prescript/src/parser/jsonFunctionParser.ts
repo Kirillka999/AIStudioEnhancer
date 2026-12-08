@@ -324,38 +324,7 @@ export const containsJSONFunctionCalls = (block: HTMLElement): FunctionInfo => {
     };
   }
 
-  // Priority 1: Check if this element IS the hidden pre from codemirror-accessor
-  // Hidden pre elements have id="cm-hidden-pre-*" or data-cm-source attribute
-  const isHiddenPre = block.id?.startsWith('cm-hidden-pre-') ||
-    block.hasAttribute('data-cm-source');
-  if (isHiddenPre && block.textContent) {
-    content = block.textContent.trim();
-    if (CONFIG.debug) {
-      logger.debug('[JSON Parser] Using content from hidden pre element directly');
-    }
-  }
-
-  // Priority 2: Check for hidden pre element linked to this block
-  // This is for Monaco/CodeMirror editors
-  if (!content) {
-    const cmMonitoredId = block.getAttribute('data-cm-monitored');
-    const blockId = block.getAttribute('data-block-id');
-    const cmSourceId = block.getAttribute('data-cm-source');
-    const sourceId = cmMonitoredId || blockId || cmSourceId;
-
-    if (sourceId) {
-      const hiddenPre = document.getElementById(`cm-hidden-pre-${sourceId}`) ||
-        document.querySelector(`pre[data-cm-source="${sourceId}"]`);
-      if (hiddenPre?.textContent) {
-        content = hiddenPre.textContent.trim();
-        if (CONFIG.debug) {
-          logger.debug('[JSON Parser] Using clean content from hidden pre:', sourceId);
-        }
-      }
-    }
-  }
-
-  // Priority 3: Check for code child (for syntax-highlighted blocks, avoiding .function-block children)
+  // Prefer the code child (syntax-highlighted blocks, avoiding .function-block children)
   if (!content) {
     const codeChild = block.querySelector('code:not(.function-block code)');
     if (codeChild?.textContent) {
@@ -363,7 +332,7 @@ export const containsJSONFunctionCalls = (block: HTMLElement): FunctionInfo => {
     }
   }
 
-  // Priority 4: Use raw textContent but extract JSON objects directly
+  // Fallback: raw textContent but extract JSON objects directly
   if (!content) {
     const rawContent = block.textContent?.trim() || '';
     // Use extractJSONObjects to get clean JSON from potentially polluted content
@@ -646,26 +615,4 @@ export const extractJSONParameters = (content: string): Record<string, any> => {
   }
 
   return parameters;
-};
-
-/**
- * Check if JSON function call is streaming (incomplete)
- */
-export const isJSONFunctionStreaming = (content: string): boolean => {
-  const lines = content.split('\n');
-  let hasStart = false;
-  let hasEnd = false;
-
-  for (const line of lines) {
-    const parsed = parseJSONLine(line);
-    if (!parsed) continue;
-
-    if (parsed.type === 'function_call_start') {
-      hasStart = true;
-    } else if (parsed.type === 'function_call_end') {
-      hasEnd = true;
-    }
-  }
-
-  return hasStart && !hasEnd;
 };

@@ -65,7 +65,6 @@ function detectThemeWithScoring(): { theme: ThemeMode; confidence: number; score
     cssVariables: 4,
     textColors: 3,
     systemColors: 2,
-    urlPatterns: 1,
   };
 
   try {
@@ -308,22 +307,6 @@ function detectThemeWithScoring(): { theme: ThemeMode; confidence: number; score
     } catch (error) {
       // Ignore errors
     }
-
-    // 8. Website-specific patterns
-    const currentHost = window.location.hostname.toLowerCase();
-    const websitePatterns = {
-      dark: ['github.com', 'stackoverflow.com', 'reddit.com', 'discord.com', 'twitter.com'],
-      light: ['google.com', 'wikipedia.org', 'stackoverflow.com', 'reddit.com'],
-    };
-
-    // Check if current site commonly uses dark themes
-    if (websitePatterns.dark.some(site => currentHost.includes(site))) {
-      // Check for dark theme indicators in URL or page structure
-      const url = window.location.href.toLowerCase();
-      if (url.includes('dark') || document.querySelector('[data-theme*="dark"]')) {
-        darkScore += weights.urlPatterns;
-      }
-    }
   } catch (error) {
     logThemeDetection('Error in theme scoring', error);
   }
@@ -399,77 +382,6 @@ function getColorBrightness(colorValue: string): number | null {
 }
 
 /**
- * Website-specific theme detection patterns
- */
-function detectWebsiteSpecificTheme(): ThemeMode | null {
-  const hostname = window.location.hostname.toLowerCase();
-  const pathname = window.location.pathname.toLowerCase();
-  const search = window.location.search.toLowerCase();
-
-  // GitHub
-  if (hostname.includes('github.com')) {
-    // Check for dark theme indicators
-    if (
-      document.querySelector('[data-color-mode="dark"]') ||
-      document.body.getAttribute('data-color-mode') === 'dark' ||
-      document.documentElement.getAttribute('data-color-mode') === 'dark' ||
-      document.querySelector('[data-color-scheme="dark"]') ||
-      document.body.getAttribute('data-color-scheme') === 'dark' ||
-      document.documentElement.getAttribute('data-color-scheme') === 'dark'
-    ) {
-      return 'dark';
-    }
-    if (
-      document.querySelector('[data-color-mode="light"]') ||
-      document.body.getAttribute('data-color-mode') === 'light' ||
-      document.documentElement.getAttribute('data-color-mode') === 'light' ||
-      document.querySelector('[data-color-scheme="light"]') ||
-      document.body.getAttribute('data-color-scheme') === 'light' ||
-      document.documentElement.getAttribute('data-color-scheme') === 'light'
-    ) {
-      return 'light';
-    }
-  }
-
-  // Reddit
-  if (hostname.includes('reddit.com')) {
-    if (document.querySelector('[data-theme="dark"]') || document.documentElement.className.includes('theme-dark')) {
-      return 'dark';
-    }
-  }
-
-  // Discord
-  if (hostname.includes('discord.com')) {
-    if (document.querySelector('[class*="theme-dark"]') || document.body.className.includes('theme-dark')) {
-      return 'dark';
-    }
-  }
-
-  // Twitter/X
-  if (hostname.includes('twitter.com') || hostname.includes('x.com')) {
-    if (document.querySelector('[data-theme="dark"]') || document.documentElement.style.colorScheme === 'dark') {
-      return 'dark';
-    }
-  }
-
-  // YouTube
-  if (hostname.includes('youtube.com')) {
-    if (document.querySelector('[dark]') || document.documentElement.getAttribute('dark') !== null) {
-      return 'dark';
-    }
-  }
-
-  // Stack Overflow
-  if (hostname.includes('stackoverflow.com')) {
-    if (document.querySelector('.theme-dark') || document.body.className.includes('theme-dark')) {
-      return 'dark';
-    }
-  }
-
-  return null;
-}
-
-/**
  * Main theme detection function with multiple strategies
  * @returns The detected theme mode
  */
@@ -491,15 +403,7 @@ export function detectTheme(): ThemeMode {
       return cachedTheme;
     }
 
-    // Strategy 1: Check website-specific patterns first (highest priority)
-    const websiteTheme = detectWebsiteSpecificTheme();
-    if (websiteTheme) {
-      logThemeDetection('Theme detected from website-specific patterns', websiteTheme);
-      cachedTheme = websiteTheme;
-      return cachedTheme;
-    }
-
-    // Strategy 2: Use scoring mechanism for comprehensive analysis
+    // Strategy 1: Use scoring mechanism for comprehensive analysis
     const scoringResult = detectThemeWithScoring();
     if (scoringResult.confidence > 0.3) {
       // Only use if we have reasonable confidence
@@ -508,7 +412,7 @@ export function detectTheme(): ThemeMode {
       return cachedTheme;
     }
 
-    // Strategy 3: Legacy detection methods as fallback
+    // Strategy 2: Legacy detection methods as fallback
 
     // Check for prefers-color-scheme in CSS media queries
     if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
@@ -1088,83 +992,11 @@ export function startThemeMonitoring(): void {
 }
 
 /**
- * Stop monitoring for theme changes
- */
-export function stopThemeMonitoring(): void {
-  if (themeObserver) {
-    themeObserver.disconnect();
-    themeObserver = null;
-  }
-
-  // Clean up media query listeners
-  const mediaQueryListeners = (window as any)._themeMediaQueryListeners;
-  if (mediaQueryListeners) {
-    mediaQueryListeners.dark?.query?.removeEventListener('change', mediaQueryListeners.dark.handler);
-    mediaQueryListeners.light?.query?.removeEventListener('change', mediaQueryListeners.light.handler);
-    delete (window as any)._themeMediaQueryListeners;
-  }
-
-  // Clean up storage listener
-  const storageListener = (window as any)._themeStorageListener;
-  if (storageListener) {
-    window.removeEventListener('storage', storageListener);
-    delete (window as any)._themeStorageListener;
-  }
-
-  // Clean up custom event listeners
-  const customEventListeners = (window as any)._themeCustomEventListeners;
-  if (customEventListeners) {
-    customEventListeners.events.forEach((eventType: string) => {
-      document.removeEventListener(eventType, customEventListeners.handler);
-      window.removeEventListener(eventType, customEventListeners.handler);
-    });
-    delete (window as any)._themeCustomEventListeners;
-  }
-
-  // Clean up CSS variable watcher
-  const variableWatcher = (window as any)._themeVariableWatcher;
-  if (variableWatcher) {
-    variableWatcher.observer?.disconnect();
-    if (variableWatcher.element && variableWatcher.element.parentNode) {
-      variableWatcher.element.parentNode.removeChild(variableWatcher.element);
-    }
-    delete (window as any)._themeVariableWatcher;
-  }
-
-  logThemeDetection('Enhanced theme monitoring stopped and cleaned up');
-}
-
-/**
- * Add a callback for theme changes
- */
-export function addThemeChangeListener(callback: ThemeChangeCallback): void {
-  themeChangeListeners.push(callback);
-}
-
-/**
- * Remove a callback for theme changes
- */
-export function removeThemeChangeListener(callback: ThemeChangeCallback): void {
-  const index = themeChangeListeners.indexOf(callback);
-  if (index > -1) {
-    themeChangeListeners.splice(index, 1);
-  }
-}
-
-/**
  * Force theme re-detection
  */
 export function forceThemeRedetection(): ThemeMode {
   cachedTheme = null;
   return detectTheme();
-}
-
-/**
- * Get the current detected theme with confidence score
- */
-export function getThemeWithConfidence(): { theme: ThemeMode; confidence: number } {
-  const scoringResult = detectThemeWithScoring();
-  return { theme: scoringResult.theme, confidence: scoringResult.confidence };
 }
 
 /**

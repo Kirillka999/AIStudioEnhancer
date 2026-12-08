@@ -113,15 +113,6 @@ class GlobalErrorHandler {
       }
     });
 
-    eventBus.on('plugin:activation-failed', ({ name, error }) => {
-      const err = error instanceof Error ? error : new Error(String(error));
-      this.handleError(err, {
-        component: 'plugin-system',
-        operation: 'plugin-activation',
-        metadata: { pluginName: name },
-      });
-    });
-
     eventBus.on('connection:error', ({ error }) => {
       this.handleError(new Error(error), {
         component: 'connection',

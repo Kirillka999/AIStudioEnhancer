@@ -44,15 +44,3 @@ export const useShadowDomStyles = (selector: string, cssRules: string): void => 
     };
   }, [selector, cssRules]);
 };
-
-/**
- * Creates a function to generate class names with the Shadow DOM in mind
- * Works similarly to the cn utility but with additional Shadow DOM awareness
- *
- * @returns A function to combine class names safely for Shadow DOM usage
- */
-export const useShadowDomClasses = () => {
-  return (...classes: (string | boolean | undefined | null)[]): string => {
-    return classes.filter(Boolean).join(' ');
-  };
-};

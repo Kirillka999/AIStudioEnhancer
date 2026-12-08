@@ -63,72 +63,6 @@ const writeURLBasedStorage = (storage: URLBasedFunctionHistory): void => {
 };
 
 /**
- * Store information about an executed function with race condition prevention
- *
- * @param functionName Name of the executed function
- * @param callId Unique ID for the function call
- * @param params Parameters used in the function call
- * @param contentSignature Hash or signature of the function content
- * @returns The stored function data
- */
-export const storeExecutedFunction = (
-  functionName: string,
-  callId: string,
-  params: Record<string, any>,
-  contentSignature: string,
-): ExecutedFunction => {
-  // Get current URL
-  const url = window.location.href;
-
-  // Create the execution record
-  let executionRecord: ExecutedFunction = {
-    functionName,
-    callId,
-    contentSignature,
-    executedAt: Date.now(),
-    params,
-  };
-
-  // Cap a single record: if the params blow past the per-entry budget, drop them.
-  // Dedupe still works (key is name:callId:signature); only re-execute loses its args.
-  if (JSON.stringify(executionRecord).length > CLEANUP.MAX_ENTRY_BYTES) {
-    executionRecord = { ...executionRecord, params: {}, paramsOmitted: true };
-  }
-
-  // Create a unique key for this function execution
-  const executionKey = generateExecutionKey(functionName, callId, contentSignature);
-
-  // Use transaction pattern to prevent race conditions
-  const storage = getURLBasedStorage();
-
-  // Ensure this URL exists in storage
-  if (!storage[url]) {
-    storage[url] = {};
-  }
-
-  // Add/update the execution record
-  storage[url][executionKey] = executionRecord;
-
-  // Save back; on quota errors, prune once (which frees space) and retry.
-  try {
-    writeURLBasedStorage(storage);
-  } catch (error) {
-    logger.warn('Storage write failed, pruning and retrying once:', error);
-    try {
-      pruneFunctionHistory();
-      const pruned = getURLBasedStorage();
-      if (!pruned[url]) pruned[url] = {};
-      pruned[url][executionKey] = executionRecord;
-      writeURLBasedStorage(pruned);
-    } catch (retryError) {
-      logger.error('Failed to store executed function after prune+retry:', retryError);
-    }
-  }
-
-  return executionRecord;
-};
-
-/**
  * Prune the function history in place: drop expired entries, cap per-URL and
  * global entry counts, and cap the serialized blob size (oldest-first eviction).
  * Exported so cleanup scheduling can call it directly.
@@ -258,67 +192,6 @@ const generateExecutionKey = (functionName: string, callId: string, contentSigna
 const getURLBasedStorage = (): URLBasedFunctionHistory => (memo ??= parseFromLocalStorage());
 
 /**
- * Get all stored executed functions (legacy interface for backward compatibility)
- *
- * @returns Array of executed function records with URL included
- */
-export const getExecutedFunctions = (): (ExecutedFunction & { url: string })[] => {
-  try {
-    const storage = getURLBasedStorage();
-    const result: (ExecutedFunction & { url: string })[] = [];
-
-    // Convert URL-based structure to flat array
-    Object.entries(storage).forEach(([url, functions]) => {
-      Object.values(functions).forEach(func => {
-        result.push({
-          ...func,
-          url,
-        });
-      });
-    });
-
-    return result;
-  } catch (error) {
-    logger.error('Failed to retrieve executed functions:', error);
-    return [];
-  }
-};
-
-/**
- * Get executed functions for the current URL
- *
- * @returns Array of executed function records for the current URL
- */
-export const getExecutedFunctionsForCurrentUrl = (): ExecutedFunction[] => {
-  const currentUrl = window.location.href;
-  const storage = getURLBasedStorage();
-
-  // Direct access to current URL's functions
-  if (!storage[currentUrl]) {
-    return [];
-  }
-
-  return Object.values(storage[currentUrl]);
-};
-
-/**
- * Get executed functions for a specific URL
- *
- * @param url The URL to get functions for
- * @returns Array of executed function records for the specified URL
- */
-export const getExecutedFunctionsForUrl = (url: string): ExecutedFunction[] => {
-  const storage = getURLBasedStorage();
-
-  // Direct access to URL's functions
-  if (!storage[url]) {
-    return [];
-  }
-
-  return Object.values(storage[url]);
-};
-
-/**
  * Check if a function has been previously executed
  *
  * @param functionName Name of the function
@@ -401,20 +274,5 @@ export const generateContentSignature = (functionName: string, params: Record<st
     logger.error('Failed to generate content signature:', error);
     // Fallback to timestamp if hashing fails
     return Date.now().toString(16);
-  }
-};
-
-/**
- * Format a timestamp to a human-readable date string
- *
- * @param timestamp Timestamp in milliseconds
- * @returns Formatted date string
- */
-export const formatExecutionTime = (timestamp: number): string => {
-  try {
-    const date = new Date(timestamp);
-    return date.toLocaleString();
-  } catch (error) {
-    return 'Unknown date';
   }
 };

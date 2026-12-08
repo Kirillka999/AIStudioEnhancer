@@ -69,7 +69,6 @@ export interface UserPreferences {
   customInstructions: string;
   customInstructionsEnabled: boolean;
   promptMode: 'full' | 'compact'; // Instruction generator to use; default 'compact'
-  autoDiscovery: boolean; // Auto-run tool_lookup/get_tool_schema even if autoExecute off; default true
 }
 
 export interface Notification {

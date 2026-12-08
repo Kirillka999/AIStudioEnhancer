@@ -16,7 +16,7 @@ declare global {
 // Import required functions
 import { CONFIG } from '../core/config';
 import { renderFunctionCall } from '../renderer/index';
-import { extractParameters, containsFunctionCalls, extractLanguageTag } from '../parser/index';
+import { extractParameters } from '../parser/index';
 import { scheduleWork } from '../utils/index';
 import { extractJSONParameters } from '../parser/jsonFunctionParser';
 
@@ -36,54 +36,6 @@ export const resyncingBlocks = new Set<string>();
 
 // Map to track which blocks have completed streaming
 export const completedStreams = new Map<string, boolean>();
-
-// Track completion stability to prevent rapid state changes that cause jitter
-const completionStabilityTracker = new Map<
-  string,
-  {
-    lastCheckTime: number;
-    isStable: boolean;
-    consecutiveCompletionChecks: number;
-  }
->();
-
-// Minimum time between completion checks to ensure stability
-const COMPLETION_STABILITY_THRESHOLD = 200; // 200ms
-const REQUIRED_STABLE_CHECKS = 2; // Require 2 consecutive stable checks
-
-/**
- * Check if completion state is stable to prevent jitter
- */
-const isCompletionStable = (blockId: string): boolean => {
-  const now = Date.now();
-  const tracker = completionStabilityTracker.get(blockId);
-
-  if (!tracker) {
-    completionStabilityTracker.set(blockId, {
-      lastCheckTime: now,
-      isStable: false,
-      consecutiveCompletionChecks: 1,
-    });
-    return false;
-  }
-
-  // Check if enough time has passed since last check
-  if (now - tracker.lastCheckTime < COMPLETION_STABILITY_THRESHOLD) {
-    return false; // Too soon, not stable
-  }
-
-  // Increment consecutive checks
-  tracker.consecutiveCompletionChecks++;
-  tracker.lastCheckTime = now;
-
-  // Consider stable after required number of checks
-  if (tracker.consecutiveCompletionChecks >= REQUIRED_STABLE_CHECKS) {
-    tracker.isStable = true;
-    return true;
-  }
-
-  return false;
-};
 
 // Performance cache for pattern matching
 const PATTERN_CACHE = {

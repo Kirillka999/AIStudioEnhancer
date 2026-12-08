@@ -74,16 +74,6 @@ class GlobalEventHandlers {
   this.unsubscribeFunctions.push(eventBus.on('connection:status-changed', this._logEvent('connection:status-changed')));
   this.unsubscribeFunctions.push(eventBus.on('connection:error', this._logEvent('connection:error')));
 
-  // Adapter events
-  this.unsubscribeFunctions.push(eventBus.on('adapter:activated', this._logEvent('adapter:activated')));
-  this.unsubscribeFunctions.push(eventBus.on('adapter:deactivated', this._logEvent('adapter:deactivated')));
-  this.unsubscribeFunctions.push(eventBus.on('adapter:error', this._logEvent('adapter:error')));
-
-  // Plugin events
-  this.unsubscribeFunctions.push(eventBus.on('plugin:registered', this._logEvent('plugin:registered')));
-  this.unsubscribeFunctions.push(eventBus.on('plugin:unregistered', this._logEvent('plugin:unregistered')));
-  this.unsubscribeFunctions.push(eventBus.on('plugin:activation-failed', this._logEvent('plugin:activation-failed')));
-
   // Error events
   this.unsubscribeFunctions.push(
     eventBus.on('error:unhandled', (data) => {

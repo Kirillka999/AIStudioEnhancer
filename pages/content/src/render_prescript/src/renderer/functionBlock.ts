@@ -1,11 +1,6 @@
 import { CONFIG } from '../core/config';
 import { containsFunctionCalls, extractLanguageTag } from '../parser/index';
-import { safelySetContent } from '../utils/index';
-import {
-  addRawXmlToggle,
-  ensureCardStatusBadge,
-  extractFunctionParameters,
-} from './components';
+import { addRawXmlToggle, ensureCardStatusBadge, extractFunctionParameters } from './components';
 import { applyThemeClass } from '../utils/themeDetector';
 import { getPreviousExecution, getPreviousExecutionLegacy, generateContentSignature } from '../mcpexecute/storage';
 import {
@@ -20,29 +15,7 @@ import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('FunctionBlockRenderer');
 
-// Calls quoted in the user's own message (e.g. the examples inside injected instructions) must never
-// auto-run; only assistant output may. One selector per site's user-turn container.
-const USER_MESSAGE_SELECTOR = [
-  '[data-message-author-role="user"]', // ChatGPT (legacy) and others
-  '[data-content-search-unit-key$=":user"]', // ChatGPT (Nov 2026)
-  '[data-testid="user-message"]', // Claude, OpenRouter
-  '[data-message-bubble="right"]', // Perplexity
-  'user-query', // Gemini
-  '[data-turn-role="User"]', // AI Studio
-  '[class*="UserMessage__"]', // GitHub Copilot
-  '[class*="group/user"]', // Grok on X
-  'div._9663006', // DeepSeek (hashed class; no stable attribute exists)
-].join(', ');
-const isInUserMessage = (el: Element): boolean => !!el.closest(USER_MESSAGE_SELECTOR);
-
-// Grok on X renders each code line as <span class="block"> with no newline characters, so textContent
-// glues the JSONL lines together and line-based name/call-id parsing fails. Rebuild the line breaks.
-const getBlockText = (block: HTMLElement): string => {
-  const text = block.textContent || '';
-  if (text.includes('\n')) return text.trim();
-  const lines = block.querySelectorAll('code > span.block');
-  return (lines.length > 1 ? Array.from(lines, l => l.textContent).join('\n') : text).trim();
-};
+const getBlockText = (block: HTMLElement): string => (block.textContent || '').trim();
 
 export interface RenderedFunctionCallMeta {
   functionName: string;
@@ -65,35 +38,8 @@ declare global {
 }
 
 // Constants
-const STREAMING_DEBOUNCE_MS = 16; // ~60fps for smooth updates
-const MAX_AUTO_EXECUTE_ATTEMPTS = 3;
-const CACHE_TTL = 1000; // 1 second cache TTL
-
-// Sequential auto-execution queue. Multiple complete cards (one message with N
-// calls) would otherwise click Run in the same tick and race the insert/submit
-// path. Chaining serializes them; __mcpExecPending lets the automation service
-// hold its coalesced submit until the whole queue drains.
-// ponytail: enqueue order = card completion order = call_id order within a block; DOM order across blocks.
-let execChain: Promise<void> = Promise.resolve();
-if (typeof window !== 'undefined') (window as any).__mcpExecPending = 0;
-
-// Resolve once a card finishes executing (success or error class set by
-// components.ts), or after a hard timeout so one stuck call can't wedge the queue.
-// ponytail: 250ms class poll, MutationObserver if it ever matters
-const waitForSettled = (blockEl: HTMLElement): Promise<void> =>
-  new Promise(resolve => {
-    const start = Date.now();
-    const poll = window.setInterval(() => {
-      if (
-        blockEl.classList.contains('exec-success') ||
-        blockEl.classList.contains('exec-error') ||
-        Date.now() - start > 35000 // mcp-client tool timeout is 30s; resolve anyway past that
-      ) {
-        clearInterval(poll);
-        resolve();
-      }
-    }, 250);
-  });
+const STREAMING_DEBOUNCE_MS = 16;
+const CACHE_TTL = 1000;
 
 // Performance optimizations: Pre-compiled regex patterns
 const REGEX_CACHE = {
@@ -140,27 +86,6 @@ const activeTimeouts = new Map<string, number>();
 
 // RAF scheduling
 let rafScheduled = false;
-
-// Utility function to get automation state
-function getAutomationState() {
-  // First try the new store-based state (exposed by automation service)
-  const automationState = (window as any).__mcpAutomationState;
-  if (automationState) {
-    return {
-      autoInsert: automationState.autoInsert || false,
-      autoSubmit: automationState.autoSubmit || false,
-      autoExecute: automationState.autoExecute || false,
-    };
-  }
-  
-  // Fallback to legacy toggle state
-  const legacyState = (window as any).toggleState;
-  return {
-    autoInsert: legacyState?.autoInsert === true,
-    autoSubmit: legacyState?.autoSubmit === true,
-    autoExecute: legacyState?.autoExecute === true,
-  };
-}
 
 // Common style configurations
 const STREAMING_STYLES = {
@@ -481,7 +406,7 @@ const ScrollUtils = {
     if (preElement) {
       (preElement as any)._userHasScrolled = false;
     }
-    
+
     // Force scroll to bottom for streaming content
     ScrollUtils.performOptimizedScroll(paramValueElement, true);
   },
@@ -629,7 +554,8 @@ export const executionTracker: ExecutionTracker = {
   executedFunctions: new Set<string>(),
 
   isFunctionExecuted(callId: string, contentSignature: string, functionName?: string): boolean {
-    logger.debug(`isFunctionExecuted called with: callId='${callId}', signature='${contentSignature}', funcName='${functionName || 'undefined'}'`,
+    logger.debug(
+      `isFunctionExecuted called with: callId='${callId}', signature='${contentSignature}', funcName='${functionName || 'undefined'}'`,
     );
 
     let effectiveFunctionName = functionName;
@@ -653,15 +579,13 @@ export const executionTracker: ExecutionTracker = {
       const key = `${effectiveFunctionName}:${callId}:${contentSignature}`;
       const inMemory = this.executedFunctions.has(key);
       const inStorage = getPreviousExecution(effectiveFunctionName, callId, contentSignature) !== null;
-      logger.debug(`isFunctionExecuted (Standard Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`,
-      );
+      logger.debug(`isFunctionExecuted (Standard Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`);
       return inMemory || inStorage;
     } else {
       const key = `${callId}:${contentSignature}`;
       const inMemory = this.executedFunctions.has(key) || this.executedFunctions.has(`:${callId}:${contentSignature}`);
       const inStorage = getPreviousExecutionLegacy(callId, contentSignature) !== null;
-      logger.debug(`isFunctionExecuted (Legacy Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`,
-      );
+      logger.debug(`isFunctionExecuted (Legacy Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`);
       return inMemory || inStorage;
     }
   },
@@ -699,14 +623,14 @@ export const executionTracker: ExecutionTracker = {
 const AutoExpandUtils = {
   expandBlock: (blockDiv: HTMLDivElement, animate: boolean = true): void => {
     if (blockDiv.classList.contains('expanded')) return;
-    
+
     const expandButton = blockDiv.querySelector('.expand-button') as HTMLButtonElement;
     const expandableContent = blockDiv.querySelector('.expandable-content') as HTMLDivElement;
-    
+
     if (!expandButton || !expandableContent) return;
-    
+
     blockDiv.classList.add('expanded', 'auto-expanded');
-    
+
     if (animate) {
       // Smooth expansion animation
       DOMUtils.applyStyles(expandableContent, {
@@ -716,7 +640,7 @@ const AutoExpandUtils = {
         paddingTop: '0',
         paddingBottom: '0',
       });
-      
+
       const targetHeight = expandableContent.scrollHeight + 24;
 
       requestAnimationFrame(() => {
@@ -725,8 +649,7 @@ const AutoExpandUtils = {
           opacity: '1',
           paddingTop: '12px',
           paddingBottom: '12px',
-          transition:
-            'max-height 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease, padding 0.4s ease',
+          transition: 'max-height 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease, padding 0.4s ease',
         });
 
         const expandIcon = expandButton.querySelector('svg path');
@@ -758,31 +681,30 @@ const AutoExpandUtils = {
       });
     }
   },
-  
+
   collapseBlock: (blockDiv: HTMLDivElement, animate: boolean = true): void => {
     if (!blockDiv.classList.contains('expanded') || !blockDiv.classList.contains('auto-expanded')) return;
-    
+
     const expandButton = blockDiv.querySelector('.expand-button') as HTMLButtonElement;
     const expandableContent = blockDiv.querySelector('.expandable-content') as HTMLDivElement;
-    
+
     if (!expandButton || !expandableContent) return;
-    
+
     blockDiv.classList.remove('expanded', 'auto-expanded');
-    
+
     if (animate) {
       // Smooth collapse animation
       const currentHeight = expandableContent.scrollHeight;
       expandableContent.style.maxHeight = currentHeight + 'px';
       expandableContent.offsetHeight; // Force reflow
-      
+
       requestAnimationFrame(() => {
         DOMUtils.applyStyles(expandableContent, {
           maxHeight: '0px',
           opacity: '0',
           paddingTop: '0',
           paddingBottom: '0',
-          transition:
-            'max-height 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease, padding 0.4s ease',
+          transition: 'max-height 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease, padding 0.4s ease',
         });
 
         const expandIcon = expandButton.querySelector('svg path');
@@ -791,7 +713,7 @@ const AutoExpandUtils = {
         }
         expandButton.title = 'Expand function details';
       });
-      
+
       // Hide after animation completes
       setTimeout(() => {
         if (!blockDiv.classList.contains('expanded')) {
@@ -809,14 +731,14 @@ const AutoExpandUtils = {
       });
     }
   },
-  
+
   scheduleAutoCollapse: (blockDiv: HTMLDivElement, delay: number = 2000): void => {
     const blockId = blockDiv.getAttribute('data-block-id');
     if (!blockId) return;
-    
+
     const timeoutKey = `auto-collapse-${blockId}`;
     PerformanceUtils.cleanupTimeout(timeoutKey);
-    
+
     PerformanceUtils.setManagedTimeout(
       timeoutKey,
       () => {
@@ -826,7 +748,7 @@ const AutoExpandUtils = {
           AutoExpandUtils.collapseBlock(blockDiv, true);
         }
       },
-      delay
+      delay,
     );
   },
 };
@@ -1120,122 +1042,6 @@ const ParamElementUtils = {
   },
 };
 
-// Auto-execution utilities
-const AutoExecutionUtils = {
-  setupOptimizedAutoExecution: (blockId: string, functionDetails: any): void => {
-  const setupAutoExecution = () => {
-      const attempts = executionTracker.incrementAttempts(blockId);
-
-      if (attempts > MAX_AUTO_EXECUTE_ATTEMPTS) {
-        logger.debug(`Auto-execute: Giving up on block ${blockId} after ${attempts - 1} attempts`);
-        executionTracker.cleanupBlock(blockId);
-        return;
-      }
-
-      logger.debug(`Auto-execute attempt ${attempts}/${MAX_AUTO_EXECUTE_ATTEMPTS} for block ${blockId}`);
-
-      // Get auto execute delay from window state
-      const automationState = (window as any).__mcpAutomationState;
-      const autoExecuteDelay = (automationState?.autoExecuteDelay || 0) * 1000; // Convert to milliseconds
-
-      logger.debug(`Using delay of ${autoExecuteDelay}ms for block ${blockId}`);
-
-      PerformanceUtils.setManagedTimeout(
-        `auto-exec-${blockId}-${attempts}`,
-        () => {
-          let currentBlock = document.querySelector<HTMLDivElement>(`.function-block[data-block-id="${blockId}"]`);
-
-          if (!currentBlock) {
-            logger.debug(`Auto-execute: Original block ${blockId} not found. Searching for replacement...`);
-            currentBlock = AutoExecutionUtils.findReplacementBlock(functionDetails);
-          }
-
-          if (!currentBlock) {
-            logger.debug(
-              `Auto-execute: Block ${blockId} not found (attempt ${attempts}/${MAX_AUTO_EXECUTE_ATTEMPTS})`,
-            );
-            if (attempts < MAX_AUTO_EXECUTE_ATTEMPTS) {
-              setupAutoExecution();
-            } else {
-              logger.debug(`Auto-execute: Giving up on block ${blockId} - not found in DOM`);
-              executionTracker.cleanupBlock(blockId);
-            }
-            return;
-          }
-
-          const finalCheckExecuted = getPreviousExecution(
-            functionDetails.functionName,
-            functionDetails.callId,
-            functionDetails.contentSignature,
-          );
-          if (finalCheckExecuted) {
-            logger.debug(`Auto-execute: Function already executed, skipping.`);
-            executionTracker.cleanupBlock(blockId);
-            return;
-          }
-
-          const executeButton = currentBlock.querySelector<HTMLButtonElement>('.execute-button');
-          if (executeButton) {
-            logger.debug(`Auto-execute: Enqueuing function ${functionDetails.functionName}`);
-            const blockToSettle = currentBlock;
-            (window as any).__mcpExecPending = ((window as any).__mcpExecPending || 0) + 1;
-            execChain = execChain
-              .then(async () => {
-                try {
-                  blockToSettle.querySelector<HTMLButtonElement>('.execute-button')?.click();
-                  await waitForSettled(blockToSettle);
-                } catch (e) {
-                  logger.error('Auto-execute chain error:', e);
-                }
-              })
-              .finally(() => {
-                (window as any).__mcpExecPending = Math.max(0, ((window as any).__mcpExecPending || 1) - 1);
-              });
-            executionTracker.cleanupBlock(blockId);
-          } else {
-            logger.debug(`Auto-execute: Execute button not found (attempt ${attempts}/${MAX_AUTO_EXECUTE_ATTEMPTS})`);
-            if (attempts < MAX_AUTO_EXECUTE_ATTEMPTS) {
-              setupAutoExecution();
-            } else {
-              logger.debug(`Auto-execute: Giving up on block ${blockId} - button not found`);
-              executionTracker.cleanupBlock(blockId);
-            }
-          }
-        },
-        autoExecuteDelay + 500, // Add base delay to the configured delay
-      );
-    };
-
-    setupAutoExecution();
-  },
-
-  findReplacementBlock: (functionDetails: any): HTMLDivElement | null => {
-    const potentialBlocks = document.querySelectorAll<HTMLDivElement>('.function-block');
-    for (const block of potentialBlocks) {
-      // Match on the rendered (format-normalised) name + call-id instead of re-parsing the raw
-      // body with an XML-only <invoke> regex. That regex never matched JSON/JSONL (compact-mode)
-      // blocks, so when the page re-rendered a compact block during the auto-execute delay the
-      // recovery lookup always failed and auto-execute silently never fired.
-      const name = block.querySelector('.function-name-text')?.textContent?.trim();
-      const callId = block.querySelector('.call-id')?.textContent?.trim();
-
-      if (name === functionDetails.functionName && callId === functionDetails.callId) {
-        const alreadyExecuted = getPreviousExecution(
-          functionDetails.functionName,
-          functionDetails.callId,
-          functionDetails.contentSignature,
-        );
-
-        if (!alreadyExecuted) {
-          logger.debug(`Auto-execute: Found replacement block, attempting execution.`);
-          return block;
-        }
-      }
-    }
-    return null;
-  },
-};
-
 // Configure Monaco once before rendering any blocks
 if (typeof window !== 'undefined') {
   configureMonacoEditorForCSP();
@@ -1485,7 +1291,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
       detectedBlockType: functionInfo.detectedBlockType,
       isComplete: functionInfo.isComplete,
       hasParameters: functionInfo.hasParameters,
-      invokeName: functionInfo.invokeName
+      invokeName: functionInfo.invokeName,
     });
   }
 
@@ -1614,7 +1420,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
     blockDiv.setAttribute('data-block-id', blockId);
     applyThemeClass(blockDiv);
     renderedFunctionBlocks.set(blockId, blockDiv);
-    
+
     // Ensure blocks start collapsed by default
     blockDiv.classList.remove('expanded', 'auto-expanded');
   }
@@ -1697,7 +1503,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
   if (!expandableContent) {
     expandableContent = BlockElementUtils.createExpandableContent();
     blockDiv.appendChild(expandableContent);
-    
+
     // Ensure content starts hidden for new blocks
     if (isNewRender) {
       DOMUtils.applyStyles(expandableContent, {
@@ -1936,7 +1742,7 @@ export const createOrUpdateParamElement = (
 
   paramValueElement.setAttribute('data-param-value', JSON.stringify(value));
   ParamElementUtils.handleStreamingState(paramNameElement, paramValueElement, paramId, isStreaming);
-  
+
   // Handle auto-expansion for streaming content
   if (isStreaming) {
     const blockDiv = container.closest('.function-block') as HTMLDivElement;
@@ -1976,17 +1782,6 @@ export const performanceCleanup = {
     pendingDOMUpdatesSize: pendingDOMUpdates.size,
     activeTimeoutsSize: activeTimeouts.size,
   }),
-};
-
-// Performance: Export utilities for external monitoring
-export const performanceUtils = {
-  generateContentHash: CacheUtils.generateContentHash,
-  parseContentEfficiently: CacheUtils.parseContentEfficiently,
-  batchDOMOperation: PerformanceUtils.batchDOMOperation,
-  getCachedElements: CacheUtils.getCachedElements,
-  cleanupTimeout: PerformanceUtils.cleanupTimeout,
-  setManagedTimeout: PerformanceUtils.setManagedTimeout,
-  REGEX_CACHE,
 };
 
 // Cleanup on page unload to prevent memory leaks

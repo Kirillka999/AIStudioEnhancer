@@ -1,6 +1,6 @@
 /**
  * UI Initialization Example (Session 10)
- * 
+ *
  * Example implementation for popup and options page initialization.
  * This demonstrates how to initialize the core application before rendering React UI.
  */
@@ -8,27 +8,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { applicationInit, applicationCleanup } from '../core/main-initializer';
-import { logMessage } from '../utils/helpers';
 import { createLogger } from '@extension/shared/lib/logger';
 
 // Simple logger for UI contexts
 
 const logger = createLogger('UILogger');
-
-class UILogger {
-  constructor(private context: string) {}
-  
-  log(message: string, ...args: any[]): void {
-    logMessage(`[${this.context}] ${message}`);
-    if (args.length > 0) {
-      logger.debug(...args);
-    }
-  }
-  
-  error(message: string, ...args: any[]): void {
-    logger.error(`${message}`, ...args);
-  }
-}
 
 /**
  * Initialize and render a React application with proper core initialization
@@ -36,12 +20,10 @@ class UILogger {
 export async function initializeUIApplication(
   appComponent: React.ComponentType,
   rootElementId: string = 'root',
-  context: string = 'UI'
+  context: string = 'UI',
 ): Promise<void> {
-
-  
   logger.debug('UI application initialization started...');
-  
+
   try {
     // Step 1: Initialize core application
     logger.debug('Initializing core application...');
@@ -57,21 +39,14 @@ export async function initializeUIApplication(
     // Step 3: Create React root and render
     logger.debug('Creating React root and rendering application...');
     const root = ReactDOM.createRoot(rootElement);
-    
-    // Use React.createElement instead of JSX to avoid TypeScript compilation issues
-    root.render(
-      React.createElement(
-        React.StrictMode,
-        null,
-        React.createElement(appComponent)
-      )
-    );
-    
-    logger.debug('React UI rendered successfully.');
 
+    // Use React.createElement instead of JSX to avoid TypeScript compilation issues
+    root.render(React.createElement(React.StrictMode, null, React.createElement(appComponent)));
+
+    logger.debug('React UI rendered successfully.');
   } catch (error) {
     logger.error('Failed to initialize and render UI application:', error);
-    
+
     // Display an error message in the UI if possible
     const rootElement = document.getElementById(rootElementId);
     if (rootElement) {
@@ -107,7 +82,7 @@ export async function initializeUIApplication(
         </div>
       `;
     }
-    
+
     throw error; // Re-throw for any external error handling
   }
 }

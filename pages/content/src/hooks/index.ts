@@ -21,14 +21,11 @@ export {
   useNotifications,
   usePreferences,
   useModal,
-  useActiveAdapter,
-  useRegisteredAdapters,
-  useAdapterStatus,
   useConnectionHealth,
   useAppError,
   useUILoading,
   useUIError,
-  useAllStoreStates
+  useAllStoreStates,
 } from './useStores';
 
 // Event hooks
@@ -38,23 +35,8 @@ export {
   useEventOnce,
   useEventSync,
   useConditionalEventListener,
-  useMultipleEventListeners
+  useMultipleEventListeners,
 } from './useEventBus';
-
-// Adapter hooks
-export {
-  useCurrentAdapter,
-  useAdapterManagement,
-  useAdapterCapabilities,
-  useAdapterStatus as useAdapterStatusMonitoring,
-  useAutoAdapterSwitching
-} from './useAdapter';
-
-// Adapter bridge hooks for compatibility
-// export {
-//   useSiteAdapterBridge,
-//   useCompatibleSiteAdapter
-// } from './useAdapterBridge';
 
 // Utility hooks (re-export existing ones)
 export { useShadowDomStyles } from './useShadowDomStyles';

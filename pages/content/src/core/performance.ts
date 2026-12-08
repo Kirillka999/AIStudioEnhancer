@@ -115,10 +115,6 @@ class PerformanceMonitor {
     eventBus.on('error:unhandled', ({ error, context }) => {
       this.mark('error-occurred', { error: error.message, context });
     });
-
-    eventBus.on('plugin:activation-failed', ({ name, error }) => {
-      this.mark('plugin-activation-failed', { plugin: name, error: String(error) });
-    });
   }
 
   /**

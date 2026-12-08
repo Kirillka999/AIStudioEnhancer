@@ -2,7 +2,6 @@ import { useAppStore } from './app.store';
 import { useConnectionStore } from './connection.store';
 import { useToolStore } from './tool.store';
 import { useUIStore } from './ui.store';
-import { useAdapterStore } from './adapter.store';
 import { useConfigStore } from './config.store';
 import { createLogger } from '@extension/shared/lib/logger';
 
@@ -21,8 +20,6 @@ export type { ToolState } from './tool.store';
 export { useUIStore } from './ui.store';
 export type { UIState } from './ui.store';
 
-export { useAdapterStore } from './adapter.store';
-export type { AdapterState } from './adapter.store';
 
 export { useConfigStore } from './config.store';
 export type { ConfigState, FeatureFlag, UserProperties, NotificationConfig, RemoteNotification } from './config.store';
@@ -59,7 +56,6 @@ export async function initializeAllStores(): Promise<void> {
   useConnectionStore.getState(); 
   useToolStore.getState();
   useUIStore.getState();
-  useAdapterStore.getState();
   
   // Initialize config store with current user properties
   const configStore = useConfigStore.getState();

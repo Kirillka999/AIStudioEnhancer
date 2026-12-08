@@ -1,8 +1,3 @@
-import { isDarkTheme } from '../utils/themeDetector';
-
-// Determine if dark theme should be used
-const useDarkTheme = isDarkTheme();
-
 // Per-host CSS-variable overrides so the block reads as "native" on each site.
 // Only override what visibly clashes (font-family, radius, dark bg).
 const HOST_OVERRIDES: Record<string, string> = {

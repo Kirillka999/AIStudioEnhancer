@@ -12,13 +12,10 @@ import {
   useConnectionStore,
   useToolStore,
   useUIStore,
-  useAdapterStore,
   initializeAllStores,
 } from '../stores';
 import { globalErrorHandler, performanceMonitor, circuitBreaker, contextBridge } from '../core';
-import { pluginRegistry, cleanupPluginSystem, createPluginContext } from '../plugins';
 import { initializeGlobalEventHandlers, cleanupGlobalEventHandlers } from '../events/event-handlers';
-import { logMessage } from '../utils/helpers';
 import { createLogger } from '@extension/shared/lib/logger';
 
 // Simple logger implementation
@@ -68,7 +65,6 @@ async function initializeCoreServices(): Promise<void> {
           connection: useConnectionStore,
           tool: useToolStore,
           ui: useUIStore,
-          adapter: useAdapterStore,
         },
         services: {
           globalErrorHandler,
@@ -119,23 +115,6 @@ async function initializeCoreServices(): Promise<void> {
 }
 
 /**
- * Initialize plugin system with context
- */
-async function initializePluginSystem(): Promise<void> {
-  logger.debug('Initializing plugin system...');
-
-  await performanceMonitor.time('plugin-system-initialization', async () => {
-    // Create plugin context - the function only takes plugin name
-    const pluginContext = createPluginContext('system');
-
-    // Initialize plugin registry with the context
-    await pluginRegistry.initialize(pluginContext);
-
-    logger.debug('Plugin system initialized successfully.');
-  });
-}
-
-/**
  * Initialize application state and trigger initial actions
  */
 async function initializeApplicationState(): Promise<void> {
@@ -143,7 +122,7 @@ async function initializeApplicationState(): Promise<void> {
     logger.warn('Application state already initialized, skipping.');
     return;
   }
-  
+
   logger.debug('Initializing application state...');
 
   await performanceMonitor.time('app-state-initialization', async () => {
@@ -158,25 +137,8 @@ async function initializeApplicationState(): Promise<void> {
       const hostname = window.location.hostname;
       const site = window.location.href;
 
-      // Import plugin registry first and set initial activation flag
-      const { pluginRegistry } = await import('../plugins/plugin-registry');
-      
-      // Set the flag before any operations that might trigger events
-      pluginRegistry.setInitialActivationFlag(true);
-      
-      try {
-        // Update app store with current site (this will emit 'app:site-changed')
-        useAppStore.getState().setCurrentSite({ site, host: hostname });
-        logger.debug(`Current site set to: ${hostname}`);
-
-        // Auto-activate appropriate adapter for the current hostname
-        logger.debug(`Attempting to auto-activate adapter for hostname: ${hostname}`);
-        await pluginRegistry.activatePluginForHostname(hostname, true); // Pass true for initial activation
-        logger.debug(`Adapter auto-activation completed for hostname: ${hostname}`);
-      } finally {
-        // Clear the flag after all operations are complete
-        pluginRegistry.setInitialActivationFlag(false);
-      }
+      useAppStore.getState().setCurrentSite({ site, host: hostname });
+      logger.debug(`Current site set to: ${hostname}`);
     }
 
     // Check for connection configuration and attempt initial connection
@@ -192,7 +154,7 @@ async function initializeApplicationState(): Promise<void> {
       }, 'config-check');
     }
   });
-  
+
   isApplicationStateInitialized = true;
   logger.debug('Application state initialization completed.');
 }
@@ -216,10 +178,6 @@ export async function applicationInit(): Promise<void> {
     // Initialize core services first
     await initializeCoreServices();
     performanceMonitor.mark('core-services-initialized');
-
-    // Initialize plugin system
-    await initializePluginSystem();
-    performanceMonitor.mark('plugin-system-initialized');
 
     // Initialize application state
     await initializeApplicationState();
@@ -281,9 +239,6 @@ export async function applicationCleanup(): Promise<void> {
     performanceMonitor.mark('app-cleanup-start');
 
     // Cleanup in reverse order of initialization
-    await cleanupPluginSystem();
-    logger.debug('Plugin system cleaned up.');
-
     // Cleanup core services
     contextBridge.cleanup();
     circuitBreaker.cleanup();
