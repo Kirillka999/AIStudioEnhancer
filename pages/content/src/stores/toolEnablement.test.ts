@@ -1,4 +1,4 @@
-// Run: pnpm dlx tsx --test pages/content/src/stores/toolEnablement.test.ts
+// Run: pnpm -F @extension/content-script test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resolveEnablement } from './toolEnablement';
