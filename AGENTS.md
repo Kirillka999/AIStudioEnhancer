@@ -19,9 +19,27 @@ Guide for AI coding agents working on **AIStudioEnhancer** — a Manifest V3 bro
 5. **Autonomous Parallel Turn Orchestrator** (`tool-turn-orchestrator.ts`): When Gemini finishes a non-thought model turn containing one or more JSONL tool calls, all calls in that turn execute **automatically in parallel** (`Promise.allSettled`) via `mcpClient.callTool`. Results (including formatted `ERROR: ...`) are combined in ascending `call_id` order into a **single** message (`<function_result call_id="N">`) and sent automatically via `composerBridge.sendSystemMessage`. Tool cards have no `Run`/`Insert`/`Attach` buttons — only read-only status badges (`.mcp-exec-status-badge`) and collapsible results.
 6. **Off-Screen Virtual Scroll Support** (`response-tap.js` + `network-response-store.ts`): AI Studio virtualizes off-screen `<ms-chat-turn>` elements by emptying `.turn-content` to `<!---->`. A passive read-only `MAIN`-world `document_start` script (`chrome-extension/public/response-tap.js`) observes `GenerateContent` XHR/fetch responses and posts them to `NetworkResponseStore`. If the latest model turn is off-screen when generation finishes, `ToolTurnOrchestrator` executes its tool calls in the background without scrolling, and reconciles the card badges/results (`reconcileDeferredCardResults`) once the user scrolls back down. If no network capture is available, it defers execution without dropping the turn and shows a `Jump to reply ↓` button.
 
+### AI Studio Contract Layer (read this first when AI Studio changes)
+Everything the extension assumes about AI Studio's frontend lives in two places:
+- **DOM:** `pages/content/src/aistudio/dom.ts` — the `AISTUDIO` selector catalogue (each entry says which features depend on it) and every accessor services use (`getRunButton`, `isGenerating`, `getChatTurns`, `getTurnRole`, `isTurnContentMounted`, `getNativePromptTextarea`, `findOpenRunSettingsButton`, ...). Services must **not** call `querySelector` for AI Studio elements themselves.
+- **Angular internals (MAIN world):** `chrome-extension/public/angular-di-hooks.js` finds injectable services by structure (wraps provider factories at base-js bootstrap and via the `defineInjectable` helper for lazy modules). `prompt-attachments-bridge.js` and `ab-test-blocker.js` only register matchers (`matchClass` / `matchInstance`) with it.
+
+Every assumption is a **probe** (`pages/content/src/aistudio/probes.ts`, registry in `health.ts`). Structural probes inspect the page; runtime probes are fed by services via `health.report(id, status, detail, evidence)`. Results show in Run settings → AIStudioEnhancer → **Diagnostics** (with **Copy report**) and via `node scripts/ff-debug.mjs health`.
+
+Chat navigation (including the `new_chat` → `/prompts/<id>` Drive autosave that must NOT count as navigation) is decided once in `pages/content/src/aistudio/navigation.ts` (`chatNavigation.onChatChange` / `onAutosave`).
+
+### Runbook: AI Studio shipped a change and something broke
+1. Get the report: `node scripts/ff-debug.mjs health` (dev) or ask the user for Diagnostics → **Copy report**.
+2. Each failing probe names the assumption, the affected features, the file/function to fix, and a DOM/payload excerpt.
+3. Inspect the live page around it (`ff-debug.mjs html|tree|query ...`), then fix the selector/accessor in `aistudio/dom.ts` (or the matcher in the MAIN-world script). Keep selectors locale-independent (tag names, `formcontrolname`, `data-test-*`, Material icon names).
+4. If the fix needs a new assumption, add a probe for it in `aistudio/probes.ts`.
+5. Re-capture DOM fixtures from the live tab: `node scripts/capture-aistudio-fixtures.mjs idle` (chat with a user message, a model reply and a thought block) and `... generating` (while a reply streams). `pages/content/src/aistudio/dom.test.ts` checks every accessor against them.
+6. `pnpm type-check`, `pnpm -F @extension/content-script test`, then re-run `ff-debug.mjs health` until it is clean.
+
 ### Key Paths
-- `chrome-extension/manifest.ts` — MV3 manifest source (`*://*.aistudio.google.com/*`), including `response-tap.js`, `prompt-attachments-bridge.js`, and `ab-test-blocker.js` (`world: "MAIN"`, `run_at: "document_start"`). When `CLI_CEB_FIREFOX=true`, `packages/dev-utils/lib/manifest-parser/impl.ts` converts `background.service_worker` → `background.scripts` and `options_page` → `options_ui`.
+- `chrome-extension/manifest.ts` — MV3 manifest source (`*://*.aistudio.google.com/*`), including `angular-di-hooks.js` (must stay first), `response-tap.js`, `prompt-attachments-bridge.js`, and `ab-test-blocker.js` (`world: "MAIN"`, `run_at: "document_start"`). When `CLI_CEB_FIREFOX=true`, `packages/dev-utils/lib/manifest-parser/impl.ts` converts `background.service_worker` → `background.scripts` and `options_page` → `options_ui`.
 - `chrome-extension/public/response-tap.js` — Passive read-only `GenerateContent` response observer (cross-browser Firefox & Chrome MV3).
+- `chrome-extension/public/angular-di-hooks.js` — Shared `MAIN`-world lookup of Angular injectable services by structure (`window.__aseAngularHooks.register/status`).
 - `chrome-extension/public/prompt-attachments-bridge.js` — `MAIN`-world `document_start` bridge to AI Studio's prompt attachments Angular signal (universal detach/restore/discard stash across all attachment types).
 - `chrome-extension/public/ab-test-blocker.js` — `MAIN`-world `document_start` blocker that hooks AI Studio's Inline Preference Vote singleton via structural invariants so `GenerateContent` omits the A/B opt-in flag when `Block A/B tests` is enabled.
 - `chrome-extension/public/` — Extension logo icons (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`).
@@ -37,9 +55,8 @@ Guide for AI coding agents working on **AIStudioEnhancer** — a Manifest V3 bro
 - `pages/content/src/services/tool-turn-orchestrator.ts` — Turn-based parallel MCP tool orchestrator and deferred off-screen card reconciliation.
 - `pages/content/src/services/system-instructions.service.ts` — Native AI Studio System Instructions synchronization (`instruction-generator-compact.ts`, `instruction-generator-json.ts`).
 - `pages/content/src/services/network-response-store.ts` — MakerSuite `GenerateContent` parser (skips thought parts) and JSONL call extractor.
-- `pages/content/src/utils/aistudio-url.ts` — Helpers distinguishing in-place Drive autosave transitions (`/prompts/new_chat` → `/prompts/<id>`) from real chat navigations.
-- `pages/content/src/plugins/adapters/aistudio.adapter.ts` — Google AI Studio adapter (text insertion, form submission, file attachment, URL tracking).
-- `pages/content/src/plugins/plugin-registry.ts` — Registers `AIStudioAdapter`.
+- `pages/content/src/aistudio/` — AI Studio contract layer: `dom.ts` (selectors + accessors), `navigation.ts` (chat-switch tracker), `health.ts` + `probes.ts` (self-diagnostics).
+- `pages/content/src/utils/aistudio-url.ts` — URL helpers used by `aistudio/navigation.ts` to recognise in-place Drive autosave transitions (`/prompts/new_chat` → `/prompts/<id>`).
 - `pages/content/src/render_prescript/` — Flicker-free JSONL tool-call parser, read-only status cards, and grouped multi-result pills (`renderer/functionBlock.ts`, `renderer/functionResult.ts`, `renderer/components.ts`, `renderer/styles.ts`).
 - `pages/content/src/dev/debug-inspector.ts` — Dev-only DOM, Shadow DOM, Zustand/composer state, network tap, and console log inspector (`ws://127.0.0.1:7082?role=content`).
 - `pages/options/src/Options.tsx` — Settings page (MCP server URL & transport).
@@ -128,7 +145,10 @@ node scripts/ff-debug.mjs status
 # List open Google AI Studio tabs
 node scripts/ff-debug.mjs tabs
 
-# Dump extension, adapter, composer, and orchestrator state
+# Run all AI Studio compatibility probes and print the Markdown diagnostics report
+node scripts/ff-debug.mjs health
+
+# Dump extension, composer, and orchestrator state
 node scripts/ff-debug.mjs state
 
 # Query any CSS selector (returns tag, classes, attrs, text, visibility, rect)
@@ -149,6 +169,14 @@ node scripts/ff-debug.mjs logs
 
 # Inspect the last captured GenerateContent network response (dev-only)
 node scripts/ff-debug.mjs raw '{"action":"last-net-response"}'
+
+# Dev-only drivers for live end-to-end tests
+node scripts/ff-debug.mjs raw '{"action":"mcp-reconnect"}'
+node scripts/ff-debug.mjs raw '{"action":"click","params":{"selector":"button","text":"tune"}}'
+node scripts/ff-debug.mjs raw '{"action":"click","params":{"shadowHost":"#mcp-composer-bar-host","selector":"button","text":"Run tools"}}'
+node scripts/ff-debug.mjs raw '{"action":"select-text","params":{"selector":"[data-turn-role=\"Model\"] ms-text-chunk"}}'
+node scripts/ff-debug.mjs raw '{"action":"sync-system-instructions"}'
+node scripts/ff-debug.mjs raw '{"action":"html","params":{"selector":"ms-chat-turn","index":-1}}'
 
 # Drive the isolated user composer for end-to-end tests (dev-only)
 node scripts/ff-debug.mjs raw '{"action":"composer-draft","params":{"text":"draft text"}}'
@@ -174,12 +202,12 @@ node scripts/ff-debug.mjs raw '{"action":"query","params":{"selector":".mcp-aist
    - Off-screen `<ms-chat-turn>` elements have an empty `<div class="turn-content"><!----></div>`. Never assume `calls.length === 0` if `.turn-content` is unmounted.
    - Thinking models (e.g., `gemini-4-hydrogen`) render thoughts in a separate `<ms-chat-turn class="thought-activity-host">` and tag thought tuples in `GenerateContent` JSON with a truthy flag (`1`/`true`) at tuple index `>= 2`. Always skip both so thought text never triggers tool calls.
 6. **AI Studio locale-independent selectors:**
-   UI labels (like `Stop` or `Close panel` / `Cerrar panel`) are localized. Detect model generation via `ms-run-button` containing Material symbol `progress_activity` or lacking `.run-button-label`, and close dialogs via `mat-dialog-container button[data-test-close-button], mat-dialog-container button[mat-dialog-close]`.
+   UI labels (like `Stop` or `Close panel` / `Cerrar panel`) are localized. Find buttons by Material icon ligature (`findButtonByIcon` in `aistudio/dom.ts`) or structural attributes; aria-label text may only be a fallback. Generation state comes from `getRunButtonState()` (`progress_activity` icon vs `.run-button-label`).
 7. **Composer focus & cursor isolation:**
    Angular click handlers on `.prompt-box-container` call `nativeTextarea.focus()` if click/mouse/input events bubble up. Keep event propagation stopped on `textarea[data-mcp-user-composer="true"]` (except file/image `paste`), redirect `focusin` from the hidden native textarea back to the user textarea, and **never** call `setSelectionRange` with a pre-await cursor snapshot after async delays.
 8. **Logo / icons:**
    The extension logo (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`) is a full-color gradient mark on a transparent background — render as-is without `dark:invert`.
 9. **AI Studio `new_chat` Drive autosave URL transitions:**
-   A few seconds into a brand-new chat, Google AI Studio autosaves it to Drive and rewrites the URL from `/prompts/new_chat` to `/prompts/<id>` in-place without unmounting the existing `<ms-chat-turn>` DOM nodes. Never treat raw `window.location.href` changes blindly as navigation to a different chat (which would cancel/snapshot in-flight MCP tool turns or wipe queued messages); use `pages/content/src/utils/aistudio-url.ts` plus an anchor `<ms-chat-turn>` connectedness check.
+   A few seconds into a brand-new chat, Google AI Studio autosaves it to Drive and rewrites the URL from `/prompts/new_chat` to `/prompts/<id>` in-place without unmounting the existing `<ms-chat-turn>` DOM nodes. Never treat raw `window.location.href` changes blindly as navigation to a different chat (which would cancel/snapshot in-flight MCP tool turns or wipe queued messages); subscribe to `chatNavigation` in `pages/content/src/aistudio/navigation.ts` instead.
 10. **Verification:**
-   Always run `turbo type-check` after edits. When changing AI Studio selectors, composer logic, or UI, also verify live DOM/state via `node scripts/ff-debug.mjs` against the user's open AI Studio tab.
+   Always run `turbo type-check` and `pnpm -F @extension/content-script test` after edits. When changing AI Studio selectors, composer logic, or UI, also verify live DOM/state via `node scripts/ff-debug.mjs` (start with `health`) against the user's open AI Studio tab.
