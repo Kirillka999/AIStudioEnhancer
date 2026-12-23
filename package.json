@@ -1,6 +1,6 @@
 {
   "name": "aistudio-enhancer",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "AIStudioEnhancer — Model Context Protocol tools and enhancements for Google AI Studio",
   "license": "MIT",
   "private": true,

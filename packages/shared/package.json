@@ -1,6 +1,6 @@
 {
   "name": "@extension/shared",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "chrome extension - code shared by the background and the content script",
   "type": "module",
   "private": true,
