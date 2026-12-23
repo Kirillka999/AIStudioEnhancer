@@ -48,13 +48,13 @@ Chat navigation (including the `new_chat` → `/prompts/<id>` Drive autosave tha
 6. `pnpm type-check`, `pnpm -F @extension/content-script test`, then re-run `ff-debug.mjs health` until it is clean.
 
 ### Key Paths
-- `chrome-extension/manifest.ts` — MV3 manifest source (`*://*.aistudio.google.com/*`), including `angular-di-hooks.js` (must stay first), `response-tap.js`, `prompt-attachments-bridge.js`, and `ab-test-blocker.js` (`world: "MAIN"`, `run_at: "document_start"`). When `CLI_CEB_FIREFOX=true`, `packages/dev-utils/lib/manifest-parser/impl.ts` converts `background.service_worker` → `background.scripts` and `options_page` → `options_ui`.
+- `chrome-extension/manifest.ts` — MV3 manifest source (`*://*.aistudio.google.com/*`), including `angular-di-hooks.js` (must stay first), `response-tap.js`, `prompt-attachments-bridge.js`, and `ab-test-blocker.js` (`world: "MAIN"`, `run_at: "document_start"`). When `CLI_CEB_FIREFOX=true`, `packages/dev-utils/lib/manifest-parser/impl.ts` converts `background.service_worker` → `background.scripts`. There is no options page: all settings are in Run settings on the AI Studio page. Keep `permissions` minimal (`storage` only): copying works without `clipboardWrite` because it always starts from a click, and `tabs` is not needed for messaging.
 - `chrome-extension/public/response-tap.js` — Passive read-only `GenerateContent` response observer (cross-browser Firefox & Chrome MV3).
 - `chrome-extension/public/angular-di-hooks.js` — Shared `MAIN`-world lookup of Angular injectable services by structure (`window.__aseAngularHooks.register/status`).
 - `chrome-extension/public/prompt-attachments-bridge.js` — `MAIN`-world `document_start` bridge to AI Studio's prompt attachments Angular signal (universal detach/restore/discard stash across all attachment types).
 - `chrome-extension/public/ab-test-blocker.js` — `MAIN`-world `document_start` blocker that hooks AI Studio's Inline Preference Vote singleton via structural invariants so `GenerateContent` omits the A/B opt-in flag when `Block A/B tests` is enabled.
 - `chrome-extension/public/` — Extension logo icons (`icon-16.png`, `icon-34.png`, `icon-48.png`, `icon-128.png`).
-- `chrome-extension/src/background/index.ts` — Background script managing MCP proxy connections (`sse`, `streamable-http`, `websocket`) and messaging with content scripts / options. All connecting goes through `connectToServer({ force })`, for the local server and the relay alike (`connectSource`, `isSourceHealthy`, `getSourceTools`); nothing may use the server settings before `serverConfigLoaded`.
+- `chrome-extension/src/background/index.ts` — Background script managing MCP proxy connections (`sse`, `streamable-http`, `websocket`) and messaging with content scripts. All connecting goes through `connectToServer({ force })`, for the local server and the relay alike (`connectSource`, `isSourceHealthy`, `getSourceTools`); nothing may use the server settings before `serverConfigLoaded`.
 - `chrome-extension/src/background/dev-debug-bridge.ts` — Dev-only WebSocket client (`ws://127.0.0.1:7082?role=background`).
 - `pages/content/src/index.ts` — Content script entry: starts the card renderer once, then `initializeAllServices()` (`services/index.ts`). There is no event bus: shared state lives in the zustand stores (`stores/`).
 - `chrome-extension/src/mcpclient/` — MCP client & transport plugins (`SSEPlugin`, `StreamableHttpPlugin`, `WebSocketPlugin`).
@@ -71,7 +71,6 @@ Chat navigation (including the `new_chat` → `/prompts/<id>` Drive autosave tha
 - `pages/content/src/utils/aistudio-url.ts` — URL helpers used by `aistudio/navigation.ts` to recognise in-place Drive autosave transitions (`/prompts/new_chat` → `/prompts/<id>`).
 - `pages/content/src/render_prescript/` — Flicker-free JSONL tool-call parser, read-only status cards, and grouped multi-result pills (`renderer/functionBlock.ts`, `renderer/functionResult.ts`, `renderer/components.ts`, `renderer/styles.ts`).
 - `pages/content/src/dev/debug-inspector.ts` — Dev-only DOM, Shadow DOM, Zustand/composer state, network tap, and console log inspector (`ws://127.0.0.1:7082?role=content`).
-- `pages/options/src/Options.tsx` — Settings page (MCP server URL & transport).
 - `packages/` — Workspace packages (`shared`, `storage`, `ui`, `hmr`, `env`, `dev-utils`, `vite-config`, `i18n`, `zipper`, etc.).
 - `scripts/dev-debug-server.mjs` & `scripts/ff-debug.mjs` — Local dev debug bridge server and CLI.
 - `.github/workflows/build.yml` — Manual-only (`workflow_dispatch`) CI workflow that runs `type-check`, builds Chrome (`AIStudioEnhancer-chrome.zip`) + Firefox (`AIStudioEnhancer-firefox.xpi`, auto-signed via AMO `--channel unlisted` when `AMO_JWT_ISSUER`/`AMO_JWT_SECRET` secrets are set), uploads Actions artifacts, and publishes a GitHub Release (never runs on push/PR). **Releasing:** `pnpm update-version <x.y.z>` (must be higher than the latest release), commit, push, run the workflow. The release also gets `updates.json` (`scripts/make-firefox-updates.mjs`), which `gecko.update_url` in the manifest points to: this is how installed Firefox copies update themselves.
@@ -97,7 +96,7 @@ pnpm type-check
 # Production build (Chrome)
 pnpm build
 
-# Production build (Firefox — converts manifest to background.scripts + options_ui)
+# Production build (Firefox — converts manifest to background.scripts)
 pnpm build:firefox
 
 # Distribution archives (dist-zip/*.zip for Chrome, dist-zip/*.xpi for Firefox)
@@ -145,7 +144,7 @@ Run two local background daemons while developing:
    - Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → select `dist/manifest.json`.
    - Open `https://aistudio.google.com/`.
 
-From then on, edits in `pages/content/` or `pages/options/` rebuild in ~1–2 seconds and automatically refresh the AI Studio tab via HMR (`packages/hmr`).
+From then on, edits in `pages/content/` rebuild in ~1–2 seconds and automatically refresh the AI Studio tab via HMR (`packages/hmr`).
 
 ### Inspecting the Live AI Studio Page
 Use `scripts/ff-debug.mjs` to inspect the live page, DOM, Shadow DOM, extension stores, composer state, network captures, and console errors:

@@ -4,7 +4,6 @@
  * Handles communication between different contexts in the Chrome extension:
  * - Content script ↔ Background script
  * - Content script ↔ Popup
- * - Content script ↔ Options page
  *
  * Provides type-safe message passing with retry logic, error handling,
  * and automatic message validation.

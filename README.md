@@ -53,7 +53,7 @@ npx -y @srbhptl39/mcp-superassistant-proxy@latest --config ./config.json --outpu
 
 </details>
 
-By default, the proxy listens on `http://localhost:3006/sse`. You can change the server URL and transport in the extension's **Options** page or via **Run settings → AIStudioEnhancer → MCP → Edit**.
+By default, the proxy listens on `http://localhost:3006/sse`. You can change the server URL and transport in **Run settings → AIStudioEnhancer → MCP → Edit**.
 
 ### Remote servers through an MCP relay
 

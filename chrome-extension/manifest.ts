@@ -33,8 +33,7 @@ const manifest = {
   description: 'MCP tools and enhancements for Google AI Studio',
   host_permissions: ['*://*.aistudio.google.com/*'],
 
-  permissions: ['storage', 'clipboardWrite', 'tabs'],
-  options_page: 'options/index.html',
+  permissions: ['storage'],
   background: {
     service_worker: 'background.js',
     type: 'module',
