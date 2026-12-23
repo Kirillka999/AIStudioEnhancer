@@ -35,6 +35,8 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
   const setBlockWinterEffectsEnabled = useUIStore(s => s.setBlockWinterEffectsEnabled);
   const quoteSelectionEnabled = useUIStore(s => s.quoteSelectionEnabled);
   const setQuoteSelectionEnabled = useUIStore(s => s.setQuoteSelectionEnabled);
+  const typeAnywhereEnabled = useUIStore(s => s.typeAnywhereEnabled);
+  const setTypeAnywhereEnabled = useUIStore(s => s.setTypeAnywhereEnabled);
   const customSttEnabled = useUIStore(s => s.customSttEnabled);
   const customSttServerUrl = useUIStore(s => s.customSttServerUrl);
   const setCustomSttEnabled = useUIStore(s => s.setCustomSttEnabled);
@@ -150,6 +152,19 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
                 checked={quoteSelectionEnabled}
                 ariaLabel="Toggle Quote selection"
                 onChange={next => setQuoteSelectionEnabled(next)}
+              />
+            </div>
+          </div>
+
+          <div className="ase-setting-row">
+            <div className="ase-setting-label-wrap">
+              <p className="ase-setting-label">Type anywhere</p>
+            </div>
+            <div className="ase-setting-actions">
+              <SlideSwitch
+                checked={typeAnywhereEnabled}
+                ariaLabel="Toggle Type anywhere"
+                onChange={next => setTypeAnywhereEnabled(next)}
               />
             </div>
           </div>

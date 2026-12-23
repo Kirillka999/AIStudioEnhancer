@@ -270,6 +270,7 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           abTestBlocker: await abTestBlockerService.refreshStatus(),
           quoteSelectionEnabled: ui.quoteSelectionEnabled,
           quoteButtonVisible: quoteSelectionService.isVisible(),
+          typeAnywhereEnabled: ui.typeAnywhereEnabled,
           customSttEnabled: ui.customSttEnabled,
           customSttConfigured: Boolean(ui.customSttServerUrl.trim()),
           customSttStatus: customSttService.getStatus(),

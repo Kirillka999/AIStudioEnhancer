@@ -12,6 +12,7 @@ import { networkResponseStore } from './network-response-store';
 import { customSttService } from './custom-stt.service';
 import { abTestBlockerService } from './ab-test-blocker.service';
 import { quoteSelectionService } from './quote-selection.service';
+import { typeAnywhereService } from './type-anywhere.service';
 import { winterEffectsService } from './winter-effects.service';
 import { runSettingsUiService } from '../components/runSettings';
 import { chatNavigation } from '../aistudio/navigation';
@@ -46,6 +47,7 @@ export async function initializeAllServices(): Promise<void> {
     winterEffectsService.initialize();
     composerBridge.initialize();
     quoteSelectionService.initialize();
+    typeAnywhereService.initialize();
     customSttService.initialize();
     systemInstructionsService.initialize();
     toolTurnOrchestrator.initialize();
@@ -66,6 +68,7 @@ export async function cleanupAllServices(): Promise<void> {
     toolTurnOrchestrator.cleanup();
     systemInstructionsService.cleanup();
     customSttService.cleanup();
+    typeAnywhereService.cleanup();
     quoteSelectionService.cleanup();
     composerBridge.cleanup();
     winterEffectsService.cleanup();

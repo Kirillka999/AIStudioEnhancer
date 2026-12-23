@@ -16,6 +16,7 @@ interface UIState {
   /** Max run time of one MCP tool call before it fails with a timeout. */
   toolCallTimeoutSec: number;
   quoteSelectionEnabled: boolean; // Show floating Quote button when selecting text in chat turns
+  typeAnywhereEnabled: boolean; // Send typing and pasting to the prompt when no text field is focused
   customSttEnabled: boolean; // Replace AI Studio mic button with custom WebSocket STT
   customSttServerUrl: string; // Base URL or WS URL of custom STT server
   customSttApiKey: string; // API key sent as api_key query param
@@ -27,6 +28,7 @@ interface UIState {
   setMcpUnreachableTimeoutSec: (seconds: number) => void;
   setToolCallTimeoutSec: (seconds: number) => void;
   setQuoteSelectionEnabled: (enabled: boolean) => void;
+  setTypeAnywhereEnabled: (enabled: boolean) => void;
   setCustomSttEnabled: (enabled: boolean) => void;
   setCustomSttConfig: (config: { serverUrl?: string; apiKey?: string }) => void;
 }
@@ -44,6 +46,7 @@ const initialState = {
   mcpUnreachableTimeoutSec: 60,
   toolCallTimeoutSec: 30,
   quoteSelectionEnabled: true, // Default to enabled - show floating Quote button on chat text selection
+  typeAnywhereEnabled: true,
   customSttEnabled: false,
   customSttServerUrl: '',
   customSttApiKey: '',
@@ -90,6 +93,10 @@ export const useUIStore = create<UIState>()(
           logger.debug(`Quote selection toggle set to ${enabled}`);
         },
 
+        setTypeAnywhereEnabled: (enabled: boolean) => {
+          set({ typeAnywhereEnabled: enabled });
+        },
+
         setCustomSttEnabled: (enabled: boolean) => {
           set({ customSttEnabled: enabled });
           logger.debug(`Custom STT toggle set to ${enabled}`);
@@ -115,6 +122,7 @@ export const useUIStore = create<UIState>()(
           mcpUnreachableTimeoutSec: state.mcpUnreachableTimeoutSec,
           toolCallTimeoutSec: state.toolCallTimeoutSec,
           quoteSelectionEnabled: state.quoteSelectionEnabled,
+          typeAnywhereEnabled: state.typeAnywhereEnabled,
           customSttEnabled: state.customSttEnabled,
           customSttServerUrl: state.customSttServerUrl,
           customSttApiKey: state.customSttApiKey,

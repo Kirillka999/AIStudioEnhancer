@@ -55,6 +55,11 @@ export const AISTUDIO = {
   systemInstructionsCard: { sel: 'button[data-test-system-instructions-card]', usedBy: 'System Instructions sync' },
   systemInstructionsTextarea: { sel: 'ms-system-instructions textarea', usedBy: 'System Instructions sync' },
   dialog: { sel: 'mat-dialog-container', usedBy: 'quote button, dialog closing' },
+  /** Anything open on top of the page that may use the keyboard itself. */
+  openPopup: {
+    sel: 'mat-dialog-container, .cdk-overlay-container :is([role="menu"], [role="listbox"], [role="dialog"])',
+    usedBy: 'Type anywhere (stays off while a dialog or menu is open)',
+  },
   /** Angular CDK overlay layers; hidden while System Instructions are synced in the background. */
   overlayLayers: {
     sel: '.cdk-overlay-container, .cdk-overlay-backdrop, mat-dialog-container',

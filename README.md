@@ -24,6 +24,7 @@ All controls live in a native-styled **AIStudioEnhancer** section at the bottom 
 | **Block A/B tests** | Prevents AI Studio from opting `GenerateContent` requests into random dual-model inline preference tests before requests are sent. |
 | **Block winter effects** | Hides the seasonal ice and snow animations AI Studio draws over the prompt box. |
 | **Quote selection** | Shows a floating **Quote** button when selecting text in any user or model turn, attaching the excerpt as a text file. |
+| **Type anywhere** | With no text field focused, typing or pasting goes straight to the prompt. Pasted files are attached as if dropped. |
 | **Custom STT** | Replaces AI Studio's microphone button with a custom real-time WebSocket speech-to-text backend. |
 
 ---
