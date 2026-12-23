@@ -37,6 +37,7 @@ import {
   getChatTurns,
   getEnclosingTurn,
   getLatestNonThoughtTurn,
+  getLatestReplyRerunBy,
   getTurnRole,
   isInThoughtTurn,
   isInUserTurn,
@@ -236,6 +237,16 @@ export class ToolTurnOrchestrator {
       composerBridge.syncRunButtonPresentation();
     });
 
+    // A reply without thoughts keeps its turn when it is rerun: the tool calls of the new one have to run too.
+    document.addEventListener(
+      'click',
+      e => {
+        const reply = getLatestReplyRerunBy(e.target as Element);
+        if (reply) this.processedTurnIds.delete(reply.id);
+      },
+      true,
+    );
+
     new MutationObserver(() => {
       if (this.observerThrottleTimer) return;
       this.observerThrottleTimer = setTimeout(() => {
@@ -292,18 +303,9 @@ export class ToolTurnOrchestrator {
     this.serverWaitSince.clear();
     this.pendingVirtualizedTurnId = null;
     this.pendingCardStatuses.clear();
-    this.wasGenerating = false;
     if (this.reSnapshotTimer) {
       clearTimeout(this.reSnapshotTimer);
       this.reSnapshotTimer = null;
-    }
-    if (this.settleTimer) {
-      clearTimeout(this.settleTimer);
-      this.settleTimer = null;
-    }
-    if (this.observerThrottleTimer) {
-      clearTimeout(this.observerThrottleTimer);
-      this.observerThrottleTimer = null;
     }
     this.processedTurnIds.clear();
     this.snapshotExistingTurns();

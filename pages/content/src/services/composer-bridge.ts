@@ -412,11 +412,7 @@ export class ComposerBridge {
    */
   public sendSystemMessage(text: string): Promise<boolean> {
     if (!text.trim()) return Promise.resolve(false);
-    const isSameChat = chatNavigation.trackCurrentChat();
-    this.sendChain = this.sendChain
-      .catch(() => false)
-      .then(() => this.sendViaNativeTransport(text, { isSystem: true, attachmentStashId: null, isSameChat }));
-    return this.sendChain;
+    return this.enqueueTransportSend(text, { isSystem: true });
   }
 
   public showTurnIssue(issue: TurnIssue): void {
@@ -750,12 +746,11 @@ export class ComposerBridge {
         }
       }
 
-      // Mirror computed font/color from native textarea so it blends 100% seamlessly
+      // Same font as the native textarea. Its color is inherited: a copy would stay behind when the theme changes.
       const computed = window.getComputedStyle(nativeTa);
       if (computed.fontFamily) userTa.style.fontFamily = computed.fontFamily;
       if (computed.fontSize) userTa.style.fontSize = computed.fontSize;
       if (computed.lineHeight) userTa.style.lineHeight = computed.lineHeight;
-      if (computed.color) userTa.style.color = computed.color;
 
       // Stop mouse/focus/input events from bubbling to Angular's .prompt-box-container
       // handlers, which otherwise call nativeTextarea.focus() and steal focus away.

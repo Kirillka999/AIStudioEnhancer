@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 
 interface ModalProps {
   /** Id of the title element. */
@@ -15,24 +15,30 @@ interface ModalProps {
 
 /** Backdrop, surface and header of a settings window. Closed by Escape, a click outside and the close button. */
 export const Modal: React.FC<ModalProps> = ({ id, title, closeLabel, status, compact, onClose, children }) => {
+  // Leave the focused field first: fields save their value on blur, which removing them does not cause.
+  const close = useCallback(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    onClose();
+  }, [onClose]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        close();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose]);
+  }, [close]);
 
   return (
     <div
       className="ase-modal-backdrop"
       role="presentation"
       onMouseDown={e => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) close();
       }}
       onKeyDown={e => e.stopPropagation()}>
       <div

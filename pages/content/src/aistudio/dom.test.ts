@@ -108,6 +108,18 @@ test('Rerun is taken from the latest reply or its user message, never from an ea
   assert.equal(found(earlier, turn('User', 'u2', false), turn('Model', 'm2', false)), undefined);
 });
 
+test('A click on Rerun is matched to the latest reply only, from the reply or its user message', () => {
+  const turn = (role: string, id: string) =>
+    `<ms-chat-turn id="${id}"><div data-turn-role="${role}"></div><button name="rerun-button"><i></i></button></ms-chat-turn>`;
+  happy.document.body.innerHTML = turn('User', 'u1') + turn('Model', 'm1') + turn('User', 'u2') + turn('Model', 'm2');
+  const rerunBy = (selector: string) => dom.getLatestReplyRerunBy(document.querySelector(selector)!)?.id;
+  assert.equal(rerunBy('#m2 i'), 'm2');
+  assert.equal(rerunBy('#u2 i'), 'm2');
+  assert.equal(rerunBy('#m1 i'), undefined);
+  assert.equal(rerunBy('#u1 i'), undefined);
+  assert.equal(rerunBy('#m2 div'), undefined);
+});
+
 test('Code block: its text is found, and the block has the parts our styles use', () => {
   mount('turn-model.html');
   const block = document.querySelector(dom.AISTUDIO.codeBlock.sel)!;

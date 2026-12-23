@@ -42,7 +42,7 @@ export const AISTUDIO = {
   deleteIcon: { sel: 'delete', usedBy: 'Better message buttons toggle' },
 
   /** Rerun in the row of buttons under a message. */
-  rerunButton: { sel: 'button[name="rerun-button"]', usedBy: 'Retry internal errors toggle' },
+  rerunButton: { sel: 'button[name="rerun-button"]', usedBy: 'Retry internal errors, tool calls of a rerun' },
 
   promptBox: { sel: 'ms-prompt-box', usedBy: 'composer, quote button, STT' },
   promptBoxContainer: { sel: '.prompt-box-container', usedBy: 'composer mounting, STT, attachments' },
@@ -205,6 +205,15 @@ export async function revealRerunButton(): Promise<HTMLButtonElement | null> {
   }
   turn.style.opacity = turn.style.transform = '';
   return btn;
+}
+
+/** The latest reply, if `target` is in a Rerun button that replaces it: under the reply or its user message. */
+export function getLatestReplyRerunBy(target: Element): HTMLElement | null {
+  const turn = target.closest(AISTUDIO.rerunButton.sel) && getEnclosingTurn(target);
+  if (!turn) return null;
+  const turns = getChatTurns();
+  const isEarlier = turns.slice(turns.indexOf(turn) + 1).some(t => getTurnRole(t) === 'User');
+  return isEarlier ? null : getLatestNonThoughtTurn();
 }
 
 // ---------------------------------------------------------------------------------------------------------

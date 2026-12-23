@@ -18,6 +18,7 @@ import { createLogger } from '@extension/shared/lib/logger';
 import { useUIStore } from '../stores/ui.store';
 import { composerBridge } from './composer-bridge';
 import { getPromptBoxButtons, isSpeechToTextButton } from '../aistudio/dom';
+import { chatNavigation } from '../aistudio/navigation';
 
 const logger = createLogger('CustomSttService');
 
@@ -125,6 +126,8 @@ class CustomSttService {
   private partialText = '';
   private sessionReady = false;
   private cleanupPromise: Promise<void> | null = null;
+  /** The start in progress. Replaced by every stop, so that a late answer about the microphone is ignored. */
+  private startToken: symbol | null = null;
 
   private stream: MediaStream | null = null;
   private audioContext: AudioContext | null = null;
@@ -177,10 +180,12 @@ class CustomSttService {
     this.setupInterceptors();
 
     composerBridge.setIsDictatingProvider(() => this.status === 'recording');
+    // Also when it has just been stopped: the last words may still be on their way.
     composerBridge.setBeforeUserSubmitHook(async () => {
-      if (this.isActive()) {
-        await this.stopRecording();
-      }
+      if (this.isActive() || this.cleanupPromise) await this.teardownSession();
+    });
+    chatNavigation.onChatChange(() => {
+      if (this.isActive()) void this.teardownSession();
     });
 
     useUIStore.subscribe((state, prevState) => {
@@ -345,28 +350,34 @@ class CustomSttService {
       return;
     }
 
-    composerBridge.prepareDictationLeadingSpace();
     await this.startRecording(wsUrl);
   }
 
   private async startRecording(wsUrl: string): Promise<void> {
     await this.teardownSession();
+    composerBridge.prepareDictationLeadingSpace();
 
     this.partialText = '';
     this.volume = 0;
     this.accumulatedBuffers = [];
     this.accumulatedLength = 0;
     this.sessionReady = false;
+    const token = (this.startToken = Symbol());
     this.setStatus('connecting');
 
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
         },
       });
+      if (this.startToken !== token) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      this.stream = stream;
 
       const socket = new WebSocket(wsUrl);
       this.ws = socket;
@@ -419,6 +430,7 @@ class CustomSttService {
         void this.teardownSession();
       };
     } catch (err) {
+      if (this.startToken !== token) return;
       const msg = err instanceof Error ? err.message : 'Microphone access denied.';
       logger.error('Custom STT start error:', err);
       this.showError(msg || 'Microphone access denied.');
@@ -574,6 +586,7 @@ class CustomSttService {
   }
 
   private async performTeardown(): Promise<void> {
+    this.startToken = null;
     this.sessionReady = false;
     this.volume = 0;
     this.setStatus('idle');
