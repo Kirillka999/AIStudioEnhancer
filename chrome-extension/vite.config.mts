@@ -10,6 +10,18 @@ const rootDir = resolve(import.meta.dirname);
 const srcDir = resolve(rootDir, 'src');
 
 const outDir = resolve(rootDir, '..', 'dist');
+
+/**
+ * Without this every rebuild in watch mode fails: "[commonjs] Cannot read properties of undefined (reading 'resolved')".
+ * Vite's commonjs plugin loses the metadata of a cached module (ajv, from the MCP SDK), so transform all modules again.
+ * Rollup ignores `cache: false` in watch mode.
+ */
+const ignoreTransformCache: PluginOption = {
+  name: 'ignore-transform-cache',
+  enforce: 'pre',
+  shouldTransformCachedModule: () => true,
+};
+
 export default defineConfig({
   define: {
     'process.env': env,
@@ -23,6 +35,7 @@ export default defineConfig({
     },
   },
   plugins: [
+    IS_DEV && ignoreTransformCache,
     libAssetsPlugin({
       outputPath: outDir,
     }) as PluginOption,
@@ -45,7 +58,6 @@ export default defineConfig({
     reportCompressedSize: IS_PROD,
     watch: watchOption,
     rollupOptions: {
-      cache: false,
       external: ['chrome'],
     },
   },

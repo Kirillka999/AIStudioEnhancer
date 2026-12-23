@@ -209,8 +209,8 @@ node scripts/ff-debug.mjs raw '{"action":"query","params":{"selector":".mcp-aist
    Because this project uses `vite build --mode development` (not `vite serve`), **`import.meta.env.DEV` is always `false`** at build time. Gate dev-only code with `if (import.meta.env.MODE === 'development')` (in app code) or `IS_DEV` from `@extension/env` (in Vite configs) so it runs in dev builds and is tree-shaken from production builds.
 2. **IIFE content script bundle:**
    `pages/content` bundles as IIFE (`dist/content/index.iife.js` / `index.iife_dev.js`). Avoid dynamic `import()` code-splitting inside `pages/content/src`.
-3. **Incremental watch rebuilds of `chrome-extension/`:**
-   In watch mode only the first build of the background works; every rebuild fails with `[commonjs] Cannot read properties of undefined (reading 'resolved')`. After editing `chrome-extension/manifest.ts`, `chrome-extension/public/`, or `chrome-extension/src/background/`, restart the watch process (or run a fresh build), then ask the user to click **Reload** in `about:debugging` and refresh the AI Studio tab.
+3. **Watch rebuilds of `chrome-extension/`:**
+   Edits in `chrome-extension/manifest.ts`, `chrome-extension/public/` and `chrome-extension/src/background/` rebuild in 2–4 seconds, and the extension then reloads itself (`chrome.runtime.reload()`). Refresh the AI Studio tab afterwards: its content script still belongs to the old copy. Keep `ignoreTransformCache` in `chrome-extension/vite.config.mts`: without it every rebuild after the first one fails in Vite's commonjs plugin.
 4. **Firefox `chrome.*` vs `browser.*`:**
    In Firefox MV3, prefer `browser.*` or callback-wrapped `chrome.*` for messaging APIs like `tabs.sendMessage`; awaiting `chrome.tabs.sendMessage(...)` without a callback can resolve to `undefined`.
 5. **AI Studio virtual scroll & thinking turns:**
