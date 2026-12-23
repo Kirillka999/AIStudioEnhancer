@@ -7,6 +7,7 @@ import { abTestBlockerService } from './ab-test-blocker.service';
 import { quoteSelectionService } from './quote-selection.service';
 import { typeAnywhereService } from './type-anywhere.service';
 import { winterEffectsService } from './winter-effects.service';
+import { messageButtonsService } from './message-buttons.service';
 import { runSettingsUiService } from '../components/runSettings/RunSettingsInjector';
 import { chatNavigation } from '../aistudio/navigation';
 import { registerProbes, startProbeSampling } from '../aistudio/probes';
@@ -19,6 +20,7 @@ export function initializeAllServices(): void {
   networkResponseStore.initialize();
   abTestBlockerService.initialize();
   winterEffectsService.initialize();
+  messageButtonsService.initialize();
   composerBridge.initialize();
   quoteSelectionService.initialize();
   typeAnywhereService.initialize();

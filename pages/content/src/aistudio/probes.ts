@@ -20,9 +20,11 @@ import {
   getRunButtonState,
   getRunSettingsHost,
   getThemeClass,
+  getTurnOptions,
   getTurnRole,
   getWinterOverlays,
   isOnChatPage,
+  isTurnContentMounted,
   type RunButtonState,
 } from './dom';
 import { promptAttachmentsBridge } from '../services/prompt-attachments-bridge';
@@ -267,6 +269,25 @@ export function registerProbes(): void {
       return overlays.every(el => getComputedStyle(el).display === 'none')
         ? { status: 'ok', detail: `Hiding ${overlays.length} overlay(s)` }
         : { status: 'fail', detail: 'An overlay is still displayed' };
+    },
+  });
+
+  health.register({
+    id: 'message-buttons',
+    title: 'Message buttons',
+    assumption:
+      `The row of buttons under a message contains \`${AISTUDIO.turnOptions.sel}\`, whose menu has an item with the ` +
+      `Material icon \`${AISTUDIO.deleteIcon.sel}\`.`,
+    usedBy: 'Better message buttons toggle.',
+    fixIn: `${DOM_FILE}: AISTUDIO.turnOptions / deleteMenuItem / deleteIcon, findDeleteMenuItem()`,
+    check: () => {
+      if (!useUIStore.getState().betterMessageButtonsEnabled) return { status: 'n/a', detail: 'Toggle is off' };
+      if (!isOnChatPage()) return NOT_CHAT_PAGE;
+      const turn = getChatTurns().findLast(isTurnContentMounted);
+      if (!turn) return { status: 'n/a', detail: 'No messages on screen' };
+      return getTurnOptions().length > 0
+        ? { status: 'ok' }
+        : { status: 'warn', detail: 'No message on screen has a ⋮ button', evidence: htmlSnippet(turn, 3000) };
     },
   });
 

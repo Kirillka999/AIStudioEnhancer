@@ -26,6 +26,12 @@ export const AISTUDIO = {
   /** Text chunks of user turns: where `<function_result>` messages are rendered. */
   userTextChunk: { sel: '[data-turn-role="User"] ms-text-chunk', usedBy: 'rendering tool-result pills' },
 
+  /** The ⋮ button with its menu, last in the row of buttons under a message. */
+  turnOptions: { sel: 'ms-chat-turn-options', usedBy: 'Better message buttons toggle' },
+  /** Delete in that menu. The jslog id only hides the item; `findDeleteMenuItem` goes by the icon. */
+  deleteMenuItem: { sel: '[role="menuitem"][jslog^="282202;"]', usedBy: 'Better message buttons toggle' },
+  deleteIcon: { sel: 'delete', usedBy: 'Better message buttons toggle' },
+
   promptBox: { sel: 'ms-prompt-box', usedBy: 'composer, quote button, STT' },
   promptBoxContainer: { sel: '.prompt-box-container', usedBy: 'composer mounting, STT, attachments' },
   nativePromptTextarea: { sel: 'textarea[formcontrolname="promptText"]', usedBy: 'sending every message' },
@@ -125,6 +131,14 @@ export function isTurnContentMounted(turn: Element): boolean {
   if (!content) return false;
   if (q(AISTUDIO.turnContentBody.sel, content)) return true;
   return content.children.length > 0 && (content.textContent || '').trim().length > 0;
+}
+
+export const getTurnOptions = (): HTMLElement[] => qa(AISTUDIO.turnOptions.sel);
+
+/** Delete in the open ⋮ menu of a message. */
+export function findDeleteMenuItem(): HTMLButtonElement | null {
+  const menu = q('.cdk-overlay-container [role="menu"]');
+  return menu && findButtonByIcon(menu, AISTUDIO.deleteIcon.sel);
 }
 
 // ---------------------------------------------------------------------------------------------------------

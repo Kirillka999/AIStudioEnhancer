@@ -1022,6 +1022,8 @@ const baseStyles = `
     width: auto;
     margin: 12px 14px;
   }
+  /* The header of a code block sticks to the top while scrolling. Without this our card is drawn over it. */
+  ms-code-block:has(.function-block) mat-expansion-panel-header { z-index: 1; }
 
   .function-block .function-name {
     padding: 10px 12px 10px 14px;

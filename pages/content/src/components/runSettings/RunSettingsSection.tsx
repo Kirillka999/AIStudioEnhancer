@@ -113,6 +113,11 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
             onChange={ui.setBlockWinterEffectsEnabled}
           />
           <ToggleRow
+            label="Better message buttons"
+            checked={ui.betterMessageButtonsEnabled}
+            onChange={ui.setBetterMessageButtonsEnabled}
+          />
+          <ToggleRow
             label="Quote selection"
             checked={ui.quoteSelectionEnabled}
             onChange={ui.setQuoteSelectionEnabled}

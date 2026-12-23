@@ -11,6 +11,7 @@ interface UIState {
   messageQueuesEnabled: boolean; // Toggle for message queueing while generating or running tools
   blockAbTestsEnabled: boolean; // Prevent AI Studio from opting GenerateContent requests into inline A/B voting
   blockWinterEffectsEnabled: boolean; // Hide AI Studio's seasonal ice/snow overlays on the prompt box
+  betterMessageButtonsEnabled: boolean; // Show Delete in the row of buttons under a message instead of its menu
   /** How long tool calls wait for an unreachable MCP server before Gemini is told they failed. */
   mcpUnreachableTimeoutSec: number;
   /** Max run time of one MCP tool call before it fails with a timeout. */
@@ -25,6 +26,7 @@ interface UIState {
   setMessageQueuesEnabled: (enabled: boolean) => void;
   setBlockAbTestsEnabled: (enabled: boolean) => void;
   setBlockWinterEffectsEnabled: (enabled: boolean) => void;
+  setBetterMessageButtonsEnabled: (enabled: boolean) => void;
   setMcpUnreachableTimeoutSec: (seconds: number) => void;
   setToolCallTimeoutSec: (seconds: number) => void;
   setQuoteSelectionEnabled: (enabled: boolean) => void;
@@ -38,6 +40,7 @@ const initialState = {
   messageQueuesEnabled: true, // Default to enabled - user can toggle off in Run settings
   blockAbTestsEnabled: true, // Default to enabled - prevent random inline A/B preference tests
   blockWinterEffectsEnabled: true,
+  betterMessageButtonsEnabled: true,
   mcpUnreachableTimeoutSec: 60,
   toolCallTimeoutSec: 30,
   quoteSelectionEnabled: true, // Default to enabled - show floating Quote button on chat text selection
@@ -71,6 +74,10 @@ export const useUIStore = create<UIState>()(
 
         setBlockWinterEffectsEnabled: (enabled: boolean) => {
           set({ blockWinterEffectsEnabled: enabled });
+        },
+
+        setBetterMessageButtonsEnabled: (enabled: boolean) => {
+          set({ betterMessageButtonsEnabled: enabled });
         },
 
         setMcpUnreachableTimeoutSec: (seconds: number) => {
@@ -113,6 +120,7 @@ export const useUIStore = create<UIState>()(
           messageQueuesEnabled: state.messageQueuesEnabled,
           blockAbTestsEnabled: state.blockAbTestsEnabled,
           blockWinterEffectsEnabled: state.blockWinterEffectsEnabled,
+          betterMessageButtonsEnabled: state.betterMessageButtonsEnabled,
           mcpUnreachableTimeoutSec: state.mcpUnreachableTimeoutSec,
           toolCallTimeoutSec: state.toolCallTimeoutSec,
           quoteSelectionEnabled: state.quoteSelectionEnabled,
