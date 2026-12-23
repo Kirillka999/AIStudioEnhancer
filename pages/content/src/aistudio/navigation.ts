@@ -23,6 +23,7 @@ const AUTOSAVE_VERIFY_MS = 600;
 type Listener = (prevUrl: string, url: string) => void;
 
 class ChatNavigationTracker {
+  private switches = 0;
   private lastUrl = window.location.href;
   private anchorTurn: HTMLElement | null = null;
   private verifyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -43,6 +44,16 @@ class ChatNavigationTracker {
     this.pollTimer = null;
     this.verifyTimer = null;
     this.anchorTurn = null;
+  }
+
+  /** Returns a check that turns false once the user has switched to a different chat. */
+  trackCurrentChat(): () => boolean {
+    this.check();
+    const switches = this.switches;
+    return () => {
+      this.check();
+      return this.switches === switches;
+    };
   }
 
   /** A busy chat (generating / tools running) is kept across an autosave even before any turn mounts. */
@@ -110,6 +121,7 @@ class ChatNavigationTracker {
       this.verifyTimer = null;
     }
     this.anchorTurn = null;
+    this.switches += 1;
     logger.debug(`Chat changed (${prevUrl} -> ${url})`);
     this.emit(this.chatChangeListeners, prevUrl, url);
   }

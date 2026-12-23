@@ -121,6 +121,16 @@ test('takeCapturedSince only returns the reply to a request sent after the submi
   networkResponseStore.cleanup();
 });
 
+test('a call whose arguments contain a code fence is parsed, and so are the calls after it', () => {
+  const text = `Saving.\n${fence}jsonl\n${call('write_file', 1, 'content', `# Doc\\n${fence}js\\nx()\\n${fence}\\n`)}\n${call('read_file', 2, 'path', '/a')}\n${fence}\n`;
+  const calls = extractToolCallsFromModelText(text);
+  assert.deepEqual(
+    calls.map(c => c.callId),
+    ['1', '2'],
+  );
+  assert.ok(String(calls[0].params.content).includes(`${fence}js`));
+});
+
 test('a reply cut off inside a call reports more started than complete calls', () => {
   networkResponseStore.initialize();
   postBody(5000, `${visibleText}\n${fence}jsonl\n{"type": "function_call_start", "name": "x", "call_id": 3}\n`);

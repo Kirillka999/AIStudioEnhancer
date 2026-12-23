@@ -78,6 +78,9 @@ async function initializeServerConfig(): Promise<void> {
   }
 }
 
+/** A message can wake the background up: nothing may use the server settings before they are read. */
+const serverConfigLoaded = initializeServerConfig();
+
 /**
  * Get the current server URL
  * Replaces mcpInterface.getServerUrl()
@@ -152,7 +155,7 @@ async function initializeExtension() {
   logger.debug('Extension initializing...');
 
   // Initialize server configuration from storage
-  await initializeServerConfig();
+  await serverConfigLoaded;
 
   logger.debug('Extension initialized successfully');
 
@@ -382,6 +385,7 @@ async function handleMcpMessage(
   const messageType = message.type as McpMessageType;
   
   try {
+    await serverConfigLoaded;
     let result: any = null;
     const payload = message.payload || {};
 

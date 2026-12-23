@@ -495,9 +495,10 @@ export class ComposerBridge {
    */
   public sendSystemMessage(text: string): Promise<boolean> {
     if (!text.trim()) return Promise.resolve(false);
+    const isSameChat = chatNavigation.trackCurrentChat();
     this.sendChain = this.sendChain
       .catch(() => false)
-      .then(() => this.sendViaNativeTransport(text, { isSystem: true, attachmentStashId: null }));
+      .then(() => this.sendViaNativeTransport(text, { isSystem: true, attachmentStashId: null, isSameChat }));
     return this.sendChain;
   }
 
@@ -534,13 +535,15 @@ export class ComposerBridge {
     this.renderBar();
 
     logger.debug(`Flushing queued user message (${next.text.length} chars, ${next.attachments.length} attachment(s))`);
+    const isSameChat = chatNavigation.trackCurrentChat();
     await systemInstructionsService.syncIfNeeded();
+    if (!isSameChat()) return false; // the queue belonged to the chat the user has left
 
     const sent = await this.enqueueTransportSend(next.text, {
       isSystem: false,
       attachmentStashId: next.attachmentStashId,
     });
-    if (!sent) {
+    if (!sent && isSameChat()) {
       // Restore to front of queue if transport failed (stash was kept intact via keepStash: true)
       this.queuedMessages.unshift(next);
       this.renderBar();
@@ -552,7 +555,10 @@ export class ComposerBridge {
     text: string,
     opts: { isSystem: boolean; attachmentStashId?: string | null },
   ): Promise<boolean> {
-    this.sendChain = this.sendChain.catch(() => false).then(() => this.sendViaNativeTransport(text, opts));
+    const isSameChat = chatNavigation.trackCurrentChat();
+    this.sendChain = this.sendChain
+      .catch(() => false)
+      .then(() => this.sendViaNativeTransport(text, { ...opts, isSameChat }));
     return this.sendChain;
   }
 
@@ -1076,7 +1082,7 @@ export class ComposerBridge {
 
   private async sendViaNativeTransport(
     text: string,
-    opts: { isSystem: boolean; attachmentStashId?: string | null },
+    opts: { isSystem: boolean; attachmentStashId?: string | null; isSameChat: () => boolean },
   ): Promise<boolean> {
     const nativeTa = this.getNativeTextarea();
     if (!nativeTa) {
@@ -1173,6 +1179,13 @@ export class ComposerBridge {
         return false;
       }
 
+      if (!opts.isSameChat()) {
+        logger.debug('The chat was switched before the message was sent; dropping it');
+        const currentTa = this.getNativeTextarea();
+        if (currentTa?.value === text) await this.emptyNativePrompt(loadedMessageAttachments);
+        return false;
+      }
+
       const focusedBeforeClick = Boolean(this.getUserTextarea() && document.activeElement === this.getUserTextarea());
       const submittedAt = Date.now();
       this.isInternalSubmitClick = true;
@@ -1188,7 +1201,10 @@ export class ComposerBridge {
         `Submitted ${opts.isSystem ? 'system tool-result' : 'user'} message (${text.length} chars${messageStashId ? ', with attachments' : ''})`,
       );
 
-      if (!(await this.waitUntilAccepted(submittedAt))) {
+      const accepted = await this.waitUntilAccepted(submittedAt);
+      // In another chat neither its empty prompt box nor its replies say anything about this message.
+      if (!opts.isSameChat()) return true;
+      if (!accepted) {
         logger.error('AI Studio did not take the message after the Run button was clicked');
         health.report(
           'tool-results-delivery',

@@ -98,6 +98,7 @@ const SEND_RETRY_DELAY_MS = 1500;
 const REPLY_START_TIMEOUT_MS = 8000;
 /** How long a complete response may wait for AI Studio to add its turn to the page. */
 const TURN_RENDER_TIMEOUT_MS = 5000;
+const TOOL_TURN_RENDER_TIMEOUT_MS = 10 * 60_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -152,8 +153,6 @@ export class ToolTurnOrchestrator {
   private pendingVirtualizedTurnId: string | null = null;
   private deferredCardResults = new Map<string, DeferredCardResult[]>();
   private wasGenerating = false;
-  /** Incremented on every chat switch, so a pending wait can tell that its chat is gone. */
-  private chatEpoch = 0;
   /** When the prompt that produced the turn currently being generated was submitted. */
   private lastPromptSubmittedAt = 0;
   /** True while tool results are being sent (including the pauses between retries). */
@@ -321,7 +320,6 @@ export class ToolTurnOrchestrator {
   }
 
   private handleNavigation(): void {
-    this.chatEpoch += 1;
     // Responses to requests of the previous chat must not be taken for replies in this one.
     this.lastPromptSubmittedAt = Date.now();
     this.typedReply = null;
@@ -470,7 +468,7 @@ export class ToolTurnOrchestrator {
     return getTurnRole(turn) === 'Model';
   }
 
-  /** Only used without a network capture: give cards that are still streaming a moment to complete. */
+  /** Used when the network capture is missing or incomplete: give cards that are still streaming a moment to complete. */
   private async waitForTurnRenderSettle(turn: HTMLElement): Promise<void> {
     // Force renderer to pick up any completed jsonl blocks immediately
     try {
@@ -578,10 +576,18 @@ export class ToolTurnOrchestrator {
 
     this.isSettlingTurn = true;
     try {
+      // The reply may have ended because the user left its chat: its tools must not run then.
+      if (chatNavigation.check()) return;
+      const isSameChat = chatNavigation.trackCurrentChat();
+
       const lastTurn = getLatestNonThoughtTurn();
       if (!lastTurn || !this.isModelTurn(lastTurn)) {
         const captured = networkResponseStore.peekCapturedSince(this.lastPromptSubmittedAt);
-        if (captured?.extractedText && Date.now() - captured.ts < TURN_RENDER_TIMEOUT_MS) {
+        // Tool calls are worth a long wait: in a hidden tab a long thought block is typed out very slowly.
+        const isUserTurnLatest = !lastTurn || getTurnRole(lastTurn) === 'User';
+        const waitMs =
+          captured?.toolCalls.length && isUserTurnLatest ? TOOL_TURN_RENDER_TIMEOUT_MS : TURN_RENDER_TIMEOUT_MS;
+        if (captured?.extractedText && Date.now() - captured.ts < waitMs) {
           this.wasGenerating = true; // the reply is here but its turn is not on the page yet: check again
           return;
         }
@@ -648,8 +654,10 @@ export class ToolTurnOrchestrator {
       };
       // The capture is complete, so there is no need to wait for AI Studio's typing animation: calls whose
       // cards are not rendered yet run from it, and the cards get their results once they appear.
-      if (captured) processFunctionCalls();
+      // Only a call that could not be read from the capture needs its card.
+      if (captured && captured.toolCalls.length >= captured.startedCallCount) processFunctionCalls();
       else await this.waitForTurnRenderSettle(lastTurn);
+      if (!isSameChat()) return;
 
       // Re-check if user stopped or started a new generation while settling
       if (composerBridge.isModelGenerating()) {
@@ -911,12 +919,12 @@ export class ToolTurnOrchestrator {
         message: `Results of ${count} tool call(s) could not be sent to Gemini; retrying automatically.`,
         retryLabel: 'Send now',
         onRetry: async () => {
-          const epoch = this.chatEpoch;
-          const sending = this.sendToolResults(message, () => epoch !== this.chatEpoch, 1);
+          const isSameChat = chatNavigation.trackCurrentChat();
+          const sending = this.sendToolResults(message, () => !isSameChat(), 1);
           composerBridge.syncRunButtonPresentation();
           const sent = await sending;
           composerBridge.syncRunButtonPresentation();
-          if (!sent && epoch === this.chatEpoch) this.reportUndeliveredResults(message, count);
+          if (!sent && isSameChat()) this.reportUndeliveredResults(message, count);
         },
       },
       () => !composerBridge.isModelGenerating(),

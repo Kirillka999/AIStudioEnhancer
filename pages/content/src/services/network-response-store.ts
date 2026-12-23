@@ -123,8 +123,8 @@ export function extractToolCallsFromModelText(text: string): NetworkExtractedToo
   if (!text || !text.includes('function_call_start')) return [];
 
   const results: NetworkExtractedToolCall[] = [];
-  // Match fenced ```jsonl ... ``` or ```json ... ``` blocks
-  const fenceRegex = /```(?:jsonl|json)?\s*\n([\s\S]*?)```/gi;
+  // Fences count only at the start of a line: call arguments may contain ``` themselves.
+  const fenceRegex = /^[ \t]*```(?:jsonl|json)?[ \t]*\r?\n([\s\S]*?)^[ \t]*```/gim;
   let match: RegExpExecArray | null;
 
   while ((match = fenceRegex.exec(text)) !== null) {
@@ -244,7 +244,7 @@ class NetworkResponseStore {
   }
 
   public hasRequestStartedSince(ts: number): boolean {
-    return this.lastRequestStartedAt >= ts;
+    return this.lastRequestStartedAt > 0 && this.lastRequestStartedAt >= ts;
   }
 
   /** Requests sent before `ts` belong to an earlier prompt or another chat and are ignored. */
