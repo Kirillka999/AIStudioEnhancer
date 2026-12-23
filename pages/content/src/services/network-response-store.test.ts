@@ -19,8 +19,13 @@ const fakeWindow = {
 };
 (globalThis as unknown as { window: unknown }).window = fakeWindow;
 
-const { extractVisibleModelText, extractToolCallsFromModelText, isInternalError, networkResponseStore } =
-  await import('./network-response-store');
+const {
+  extractVisibleModelText,
+  extractToolCallsFromModelText,
+  isErrorResponse,
+  isInternalError,
+  networkResponseStore,
+} = await import('./network-response-store');
 
 const fence = '```';
 const call = (name: string, id: number, key: string, value: string) =>
@@ -166,6 +171,12 @@ test('without a code in the body the HTTP status decides', () => {
   for (const status of [0, 200, 400, 401, 403, 429, 503])
     assert.equal(isInternalError('', status), false, `HTTP ${status}`);
   assert.equal(isInternalError('<html>Bad gateway</html>', 502), true);
+});
+
+test('a rate limit is an error too, a reply is not', () => {
+  assert.equal(isErrorResponse('[,[8,"You exceeded your current quota"]]', 429), true);
+  assert.equal(isErrorResponse('', 403), true);
+  assert.equal(isErrorResponse(makerSuiteBody([[null, visibleText]]), 200), false);
 });
 
 test('a reply that quotes the error is not an error', () => {

@@ -121,7 +121,7 @@ class RunSettingsUiService {
     this.sectionHost = host;
     this.sectionRoot = root;
     this.mountedTarget = target;
-    logger.debug('Mounted AIStudioEnhancer section inside ms-prompt-run-settings');
+    logger.debug('Mounted the AIStudioEnhancer section in Run settings');
   }
 
   private unmountSection(): void {

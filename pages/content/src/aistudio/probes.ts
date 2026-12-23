@@ -24,6 +24,7 @@ import {
   getTurnRole,
   getWinterOverlays,
   isOnChatPage,
+  isThoughtTurn,
   isTurnContentMounted,
   type RunButtonState,
 } from './dom';
@@ -39,6 +40,10 @@ const RUN_BUTTON_UNKNOWN_GRACE_MS = 5000;
 /** A generation this long is almost certainly a stuck "generating" detection, not a real response. */
 const GENERATING_SUSPICIOUS_MS = 15 * 60 * 1000;
 const SAMPLE_MS = 1000;
+
+/** Our card and the text it replaces. */
+const TOOL_CALL = ['.function-block:not(.function-result-container)', /"type"\s*:\s*"function_call_start"/] as const;
+const TOOL_RESULT = ['.function-result-container', /<function_result\b/] as const;
 
 // Run button state is sampled continuously so the probe can tell a transient re-render from a real break.
 let lastRunState: RunButtonState = 'missing';
@@ -188,6 +193,34 @@ export function registerProbes(): void {
         };
       }
       return { status: 'ok' };
+    },
+  });
+
+  health.register({
+    id: 'tool-cards',
+    title: 'Tool cards',
+    assumption:
+      `The text of a code block is in a \`${AISTUDIO.codeBlockText.sel}\`, the text of a user message in ` +
+      `\`${AISTUDIO.userTextChunk.sel}\`.`,
+    usedBy: 'Showing tool calls and their results as cards instead of text. The tools run without the cards too.',
+    fixIn: `${DOM_FILE}: AISTUDIO.codeBlockText / userTextChunk, getCodeBlockText()`,
+    check: () => {
+      if (!isOnChatPage()) return NOT_CHAT_PAGE;
+      let cards = 0;
+      for (const turn of getChatTurns()) {
+        const role = getTurnRole(turn);
+        if (!role || isThoughtTurn(turn)) continue;
+        const [card, text] = role === 'Model' ? TOOL_CALL : TOOL_RESULT;
+        if (turn.querySelector(card)) cards++;
+        else if (text.test(turn.textContent ?? '')) {
+          return {
+            status: 'warn',
+            detail: `A tool ${role === 'Model' ? 'call (possibly written outside a code block)' : 'result'} is shown as text, not as a card`,
+            evidence: htmlSnippet(turn, 3000),
+          };
+        }
+      }
+      return cards > 0 ? { status: 'ok' } : { status: 'n/a', detail: 'No tool calls or results on screen' };
     },
   });
 

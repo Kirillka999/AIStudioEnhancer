@@ -25,8 +25,6 @@ const DISALLOWED_ANCESTOR_SELECTOR = [
   '#aistudio-enhancer-run-settings',
   '#aistudio-enhancer-modal-root',
   `#${HOST_ID}`,
-  '.actions-container',
-  '.turn-footer',
   'button',
   'textarea',
   'input',

@@ -22,10 +22,12 @@ Object.assign(globalThis, {
 
 const { processFunctionCalls } = await import('./render_prescript/src/observer/mutationObserver');
 const { renderedFunctionBlocks, setCardInterrupted } = await import('./render_prescript/src/renderer/index');
-const { extractJSONParameters, findUnreadableParameter } = await import(
-  './render_prescript/src/parser/jsonFunctionParser'
-);
+const { extractJSONParameters, findUnreadableParameter } =
+  await import('./render_prescript/src/parser/jsonFunctionParser');
 const { startThemeMonitoring } = await import('./render_prescript/src/utils/themeDetector');
+const { processFunctionResults } = await import('./render_prescript/src/observer/functionResultObserver');
+const { health } = await import('./aistudio/health');
+const { registerProbes } = await import('./aistudio/probes');
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const start = (id: number) => `{"type": "function_call_start", "name": "read_file", "call_id": ${id}}\n`;
@@ -115,4 +117,23 @@ test('cards follow the theme class AI Studio puts on <body>', async () => {
   await wait(20);
   assert.ok(cards()[0].classList.contains('theme-dark'));
   assert.equal(cards()[0].classList.contains('theme-light'), false);
+});
+
+test('Diagnostics notices a tool call or result that is shown as text', () => {
+  registerProbes();
+  const status = () => health.run('tool-cards')?.status;
+  const turn = (role: string, html: string) =>
+    `<ms-chat-turn><div data-turn-role="${role}"><div class="turn-content">${html}</div></div></ms-chat-turn>`;
+  const result = '&lt;function_result call_id="1"&gt;ok&lt;/function_result&gt;';
+
+  body.innerHTML = turn('User', '<ms-text-chunk>Hi</ms-text-chunk>');
+  assert.equal(status(), 'n/a');
+  body.innerHTML = turn('Model', `<pre>${start(1)}${rest(1)}</pre>`);
+  assert.equal(status(), 'warn');
+  processFunctionCalls();
+  assert.equal(status(), 'ok');
+  body.innerHTML += turn('User', `<ms-text-chunk>${result}</ms-text-chunk>`);
+  assert.equal(status(), 'warn');
+  processFunctionResults();
+  assert.equal(status(), 'ok');
 });

@@ -107,3 +107,32 @@ test('Rerun is taken from the latest reply or its user message, never from an ea
   assert.equal(found(earlier, turn('User', 'u2'), turn('Model', 'm2', false)), 'u2');
   assert.equal(found(earlier, turn('User', 'u2', false), turn('Model', 'm2', false)), undefined);
 });
+
+test('Code block: its text is found, and the block has the parts our styles use', () => {
+  mount('turn-model.html');
+  const block = document.querySelector(dom.AISTUDIO.codeBlock.sel)!;
+  assert.ok(block.querySelector(dom.AISTUDIO.codeBlockHeader.sel));
+  assert.match(dom.getCodeBlockText(block.querySelector(dom.AISTUDIO.codeBlockText.sel)!), /^\{"type"/);
+});
+
+test('a button made for the row under a message gets the styles of that row', () => {
+  mount('turn-model.html');
+  const [options] = dom.getTurnOptions();
+  const [own, native] = [dom.createTurnButton(options, 'delete'), dom.getTurnOptionsButton(options)!];
+  assert.equal(dom.getIconName(own), 'delete');
+  for (const name of own.classList) assert.ok(native.classList.contains(name), name);
+  assert.ok(own.getAttributeNames().some(name => name.startsWith('_ngcontent') && options.hasAttribute(name)));
+});
+
+test('Attachment card: name, kind and state', () => {
+  mount('prompt-media-card.html');
+  const [card] = dom.getPromptMediaCards();
+  assert.deepEqual(dom.readPromptMediaCard(card), {
+    name: 'Quote: "done"',
+    kind: 'FILE',
+    thumbnailUrl: undefined,
+    tokenText: undefined,
+    preparing: true,
+    error: false,
+  });
+});

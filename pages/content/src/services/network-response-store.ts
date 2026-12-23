@@ -39,6 +39,8 @@ export interface CapturedGenerateResponse {
   toolCalls: NetworkExtractedToolCall[];
   /** The request failed with what AI Studio shows as "An internal error has occurred." */
   isInternalError: boolean;
+  /** The request failed, with this or any other error. */
+  isError: boolean;
   /** Calls the reply started, including one cut off before its function_call_end. */
   startedCallCount: number;
 }
@@ -46,20 +48,29 @@ export interface CapturedGenerateResponse {
 /** gRPC codes of failures on Google's side: UNKNOWN, DEADLINE_EXCEEDED, INTERNAL. */
 const INTERNAL_ERROR_CODES = [2, 4, 13];
 
+/** The code of a failed request; it is in the body: `[[...chunks], [code, "message"]]`. */
+function readErrorCode(rawBody: string): number | null {
+  try {
+    const code = JSON.parse(rawBody.trim().replace(/^\[,/, '[null,'))[1]?.[0];
+    return typeof code === 'number' ? code : null;
+  } catch {
+    return null;
+  }
+}
+
+export const isErrorResponse = (rawBody: string, httpStatus: number): boolean =>
+  Boolean(readErrorCode(rawBody)) || httpStatus >= 400;
+
 /**
  * Tells an internal error from every other one (rate limit, overloaded model, rejected prompt, ...) by its code,
  * like AI Studio does: the text in the chat may be translated or not be on the page at all.
  *
- * The code is in the body, `[[...chunks], [code, "message"]]`, also when the reply broke off half-way with HTTP 200.
- * Without it AI Studio goes by the HTTP status: 429 is the rate limit, 501 and 503 have codes of their own.
+ * The body has a code also when the reply broke off half-way with HTTP 200. Without one AI Studio goes by the HTTP
+ * status: 429 is the rate limit, 501 and 503 have codes of their own.
  */
 export function isInternalError(rawBody: string, httpStatus: number): boolean {
-  try {
-    const code = JSON.parse(rawBody.trim().replace(/^\[,/, '[null,'))[1]?.[0];
-    if (typeof code === 'number') return INTERNAL_ERROR_CODES.includes(code);
-  } catch {
-    /* no status in the body */
-  }
+  const code = readErrorCode(rawBody);
+  if (code !== null) return INTERNAL_ERROR_CODES.includes(code);
   return httpStatus >= 500 && httpStatus !== 501 && httpStatus !== 503;
 }
 
@@ -230,6 +241,7 @@ class NetworkResponseStore {
         extractedText,
         toolCalls,
         isInternalError: isInternalError(body, Number(data.httpStatus)),
+        isError: isErrorResponse(body, Number(data.httpStatus)),
         startedCallCount: (extractedText.match(/"type"\s*:\s*"function_call_start"/g) ?? []).length,
       };
 

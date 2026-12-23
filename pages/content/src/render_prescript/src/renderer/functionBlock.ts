@@ -1,14 +1,13 @@
 import { CONFIG } from '../core/config';
 import { addRawToggle, ensureCardStatusBadge } from './components';
 import { applyThemeClass } from '../utils/themeDetector';
+import { getCodeBlockText } from '../../../aistudio/dom';
 import {
   detectFunctionCalls,
   extractJSONParameters,
   splitJSONFunctionSegments,
   analyzeJSONSegment,
 } from '../parser/jsonFunctionParser';
-
-const getBlockText = (block: HTMLElement): string => ((block.querySelector('code') ?? block).textContent || '').trim();
 
 export interface RenderedFunctionCallMeta {
   functionName: string;
@@ -1039,12 +1038,12 @@ export const setCardInterrupted = (card: HTMLElement): void => {
  */
 export const renderFunctionCall = (block: HTMLPreElement): boolean => {
   // A target inside another target (or inside a card) would show the same call twice.
-  if (block.parentElement?.closest(CONFIG.targetSelectors.join(', '))) return false;
+  if (block.parentElement?.closest(CONFIG.toolCallSelector)) return false;
   if (block.closest('.function-block')) return false;
 
   injectStreamingStyles();
 
-  const text = getBlockText(block);
+  const text = getCodeBlockText(block);
   const { hasFunctionCalls, isComplete } = detectFunctionCalls(text);
   if (!hasFunctionCalls) return false;
 

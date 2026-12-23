@@ -4,8 +4,7 @@
  * Configuration options for the function call renderer
  */
 export interface FunctionCallRendererConfig {
-  targetSelectors: string[];
-  streamingContainerSelectors: string[];
+  toolCallSelector: string;
   functionResultSelector: string;
   debug: boolean;
 }

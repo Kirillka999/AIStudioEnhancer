@@ -480,7 +480,7 @@ export class ComposerBridge {
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      ${AISTUDIO.promptBoxContainer.sel} .text-wrapper {
+      ${AISTUDIO.promptTextWrapper.sel} {
         position: relative !important;
       }
 

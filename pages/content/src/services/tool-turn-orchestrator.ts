@@ -827,7 +827,7 @@ export class ToolTurnOrchestrator {
    */
   private checkResponseTap(turn: HTMLElement, domCallCount: number, captured: CapturedGenerateResponse | null): void {
     if (this.lastPromptSubmittedAt === 0) return; // reply not produced by a send we observed
-    if (captured?.isInternalError) return; // the page shows an error, not a reply
+    if (captured?.isError) return; // the page shows an error, not a reply
     if (!captured) {
       health.report(
         'response-tap',

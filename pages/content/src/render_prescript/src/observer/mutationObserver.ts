@@ -27,19 +27,7 @@ export const processFunctionCalls = (): number => {
     if (!document.querySelector(`[data-block-id="${sourceId}"]:not(.function-block)`)) card.remove();
   });
 
-  // Get all pre/code elements in the document that might contain function calls
-  const getTargetElements = (): HTMLElement[] => {
-    const elements: HTMLElement[] = [];
-    for (const selector of CONFIG.targetSelectors) {
-      const found = document.querySelectorAll<HTMLElement>(selector);
-      elements.push(...Array.from(found));
-    }
-    return elements;
-  };
-
-  // Process each target element
-  const elements = getTargetElements();
-  for (const element of elements) {
+  for (const element of document.querySelectorAll<HTMLElement>(CONFIG.toolCallSelector)) {
     if (!processedElements.has(element) && !element.closest('.function-block')) {
       // Ordinary code blocks never enter processedElements; skip re-parsing them until their text changes.
       const text = element.textContent ?? '';
@@ -76,10 +64,6 @@ export const startDirectMonitoring = (): void => {
 
   // Create a mutation observer to watch for changes to the DOM
   functionCallObserver = new MutationObserver(mutations => {
-    const targetSel = CONFIG.targetSelectors;
-    const targetSelJoined = targetSel.join(',');
-    const streamSel = CONFIG.streamingContainerSelectors;
-    const streamSelJoined = streamSel.join(',');
     let shouldProcess = false;
     let potentialFunctionCall = false;
 
@@ -100,10 +84,8 @@ export const startDirectMonitoring = (): void => {
 
             // Cheapest checks first; querySelector stops at the first match (querySelectorAll walked all).
             if (
-              targetSel.some(sel => element.matches(sel)) ||
-              element.querySelector(targetSelJoined) ||
-              streamSel.some(sel => element.matches(sel)) ||
-              element.querySelector(streamSelJoined) ||
+              element.matches(CONFIG.toolCallSelector) ||
+              element.querySelector(CONFIG.toolCallSelector) ||
               hasCallPattern(element.textContent || '')
             ) {
               potentialFunctionCall = true;

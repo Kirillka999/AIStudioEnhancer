@@ -9,7 +9,7 @@
  */
 
 import { createLogger } from '@extension/shared/lib/logger';
-import { getPromptMediaCards, readPromptMediaCard } from '../aistudio/dom';
+import { AISTUDIO, getPromptMediaCards, readPromptMediaCard, type PromptMediaCardInfo } from '../aistudio/dom';
 
 const logger = createLogger('PromptAttachmentsBridge');
 
@@ -58,8 +58,52 @@ const EMPTY_STATE: PromptAttachmentsState = {
   items: [],
 };
 
+const DEFAULT_NAMES: Record<AttachmentKind, string> = {
+  IMAGE: 'Image',
+  VIDEO: 'Video',
+  YOUTUBE: 'YouTube Video',
+  AUDIO: 'Audio',
+  FILE: 'Attachment',
+};
+const PASTED_TEXT_NAME = /^Paste\b/i;
+
+const readCards = (): PromptMediaCardInfo[] => getPromptMediaCards().map(readPromptMediaCard);
+
+/** Completes the attachments from AI Studio's Angular state with what only their cards in the prompt box show. */
+export function addCardDetails(
+  items: QueuedAttachmentSummary[],
+  cards: PromptMediaCardInfo[],
+): QueuedAttachmentSummary[] {
+  return items.map((item, i) => {
+    const card = cards.length === items.length ? cards[i] : undefined;
+    const kind = item.kind === 'FILE' && card ? card.kind : item.kind;
+    const name = card?.name || item.name || DEFAULT_NAMES[kind];
+    return {
+      ...item,
+      kind,
+      name,
+      thumbnailUrl: card?.thumbnailUrl || item.thumbnailUrl,
+      tokenText: card?.tokenText,
+      isPastedText: item.isPastedText || (Boolean(item.mimeType?.startsWith('text/')) && PASTED_TEXT_NAME.test(name)),
+      // A video is counted in its card after the state already calls it ready.
+      isPreparing: item.isPreparing || (kind === 'VIDEO' && Boolean(card?.preparing)),
+      hasError: item.hasError || Boolean(card?.error),
+    };
+  });
+}
+
+function withCardDetails(state: PromptAttachmentsState): PromptAttachmentsState {
+  const items = addCardDetails(state.items, readCards());
+  return {
+    ...state,
+    items,
+    hasPreparing: items.some(item => item.isPreparing),
+    hasError: items.some(item => item.hasError),
+  };
+}
+
 function readDomFallbackState(): PromptAttachmentsState {
-  const cards = getPromptMediaCards();
+  const cards = readCards();
   if (cards.length === 0) {
     return { ...EMPTY_STATE };
   }
@@ -67,8 +111,8 @@ function readDomFallbackState(): PromptAttachmentsState {
   let hasPreparing = false;
   let hasError = false;
   const items: QueuedAttachmentSummary[] = cards.map((card, idx) => {
-    const { name, thumbnailUrl: imgSrc, tokenText, kind, preparing: itemPreparing, error: itemError } =
-      readPromptMediaCard(card);
+    const { thumbnailUrl: imgSrc, tokenText, kind, preparing: itemPreparing, error: itemError } = card;
+    const name = card.name || DEFAULT_NAMES[kind];
     if (itemPreparing) hasPreparing = true;
     if (itemError) hasError = true;
 
@@ -77,7 +121,7 @@ function readDomFallbackState(): PromptAttachmentsState {
       kind,
       name,
       thumbnailUrl: imgSrc,
-      isPastedText: /^Paste\b/i.test(name),
+      isPastedText: PASTED_TEXT_NAME.test(name),
       status: itemError ? 'ERROR' : itemPreparing ? 'PREPARING' : 'READY',
       isPreparing: itemPreparing,
       hasError: itemError,
@@ -130,7 +174,7 @@ class PromptAttachmentsBridge {
       }
 
       if (data.source === EVT_SOURCE && data.type === 'attachments-changed' && data.state) {
-        this.updateCachedState(data.state as PromptAttachmentsState);
+        this.updateCachedState(withCardDetails(data.state as PromptAttachmentsState));
       }
     });
     void this.refreshState();
@@ -160,8 +204,9 @@ class PromptAttachmentsBridge {
     try {
       const res = await this.request<PromptAttachmentsState>('get-state');
       if (res && typeof res.count === 'number') {
-        this.updateCachedState(res);
-        return res;
+        const state = withCardDetails(res);
+        this.updateCachedState(state);
+        return state;
       }
     } catch (err) {
       logger.debug('refreshState failed:', err);
@@ -175,6 +220,7 @@ class PromptAttachmentsBridge {
     items: QueuedAttachmentSummary[];
   }> {
     this.initialize();
+    const cards = readCards(); // detaching removes them
     try {
       const res = await this.request<{
         ok?: boolean;
@@ -201,7 +247,7 @@ class PromptAttachmentsBridge {
       return {
         ok: true,
         stashId: res.stashId ?? null,
-        items: Array.isArray(res.items) ? res.items : [],
+        items: Array.isArray(res.items) ? addCardDetails(res.items, cards) : [],
       };
     } catch (err) {
       logger.warn('detachCurrent RPC error:', err);
@@ -280,6 +326,8 @@ class PromptAttachmentsBridge {
         name: opts.name,
         content: opts.content,
         mimeType: opts.mimeType ?? 'text/plain',
+        pasteTargetSelector: AISTUDIO.promptBoxContainer.sel,
+        fileInputSelector: AISTUDIO.promptFileInput.sel,
       });
       if (!res?.ok) {
         logger.warn('attachTextFile failed:', res?.error || 'unknown error');

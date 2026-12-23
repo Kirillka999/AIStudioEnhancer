@@ -26,8 +26,17 @@ export const AISTUDIO = {
   /** Text chunks of user turns: where `<function_result>` messages are rendered. */
   userTextChunk: { sel: '[data-turn-role="User"] ms-text-chunk', usedBy: 'rendering tool-result pills' },
 
+  codeBlock: { sel: 'ms-code-block', usedBy: 'look of tool cards' },
+  /** Sticks to the top of the chat while its block is scrolled. */
+  codeBlockHeader: { sel: 'mat-expansion-panel-header', usedBy: 'look of tool cards' },
+  /** The text of a code block, possibly in a `code` inside it (see `getCodeBlockText`). */
+  codeBlockText: { sel: 'pre', usedBy: 'showing tool calls as cards' },
+
+  /** The buttons and the reply time under a message, and the buttons of a code block. */
+  turnActions: { sel: '.actions-container, .turn-footer', usedBy: 'quote button' },
   /** The ⋮ button with its menu, last in the row of buttons under a message. */
   turnOptions: { sel: 'ms-chat-turn-options', usedBy: 'Better message buttons toggle' },
+  openMenu: { sel: '.cdk-overlay-container [role="menu"]', usedBy: 'Better message buttons toggle' },
   /** Delete in that menu. The jslog id only hides the item; `findDeleteMenuItem` goes by the icon. */
   deleteMenuItem: { sel: '[role="menuitem"][jslog^="282202;"]', usedBy: 'Better message buttons toggle' },
   deleteIcon: { sel: 'delete', usedBy: 'Better message buttons toggle' },
@@ -38,6 +47,9 @@ export const AISTUDIO = {
   promptBox: { sel: 'ms-prompt-box', usedBy: 'composer, quote button, STT' },
   promptBoxContainer: { sel: '.prompt-box-container', usedBy: 'composer mounting, STT, attachments' },
   nativePromptTextarea: { sel: 'textarea[formcontrolname="promptText"]', usedBy: 'sending every message' },
+  promptTextWrapper: { sel: '.prompt-box-container .text-wrapper', usedBy: 'composer mounting' },
+  /** Takes the quote if AI Studio did not accept it as a paste. */
+  promptFileInput: { sel: 'ms-prompt-box input[type="file"]', usedBy: 'quote button' },
   promptMediaCard: { sel: 'ms-prompt-box ms-prompt-media', usedBy: 'attachment chips in the queue' },
   /** AI Studio's "Speech to text" button: jslog id, then `mic` icon + waveform canvas; aria-label is English-only. */
   speechToTextJslog: { sel: '282217', usedBy: 'Custom STT (replacing the native mic button)' },
@@ -74,6 +86,8 @@ export const AISTUDIO = {
     sel: '.cdk-overlay-container, .cdk-overlay-backdrop, mat-dialog-container',
     usedBy: 'System Instructions sync',
   },
+  /** Each open menu or dialog. A menu is a popover: hiding its parent does not hide it. */
+  overlays: { sel: '.cdk-overlay-container > *', usedBy: 'Better message buttons toggle' },
   dialogClose: {
     sel: 'mat-dialog-container button[data-test-close-button], mat-dialog-container button[mat-dialog-close]',
     usedBy: 'System Instructions sync',
@@ -136,12 +150,32 @@ export function isTurnContentMounted(turn: Element): boolean {
   return content.children.length > 0 && (content.textContent || '').trim().length > 0;
 }
 
+export const getCodeBlockText = (block: Element): string => ((q('code', block) ?? block).textContent || '').trim();
+
 export const getTurnOptions = (): HTMLElement[] => qa(AISTUDIO.turnOptions.sel);
+export const getTurnOptionsButton = (options: Element): HTMLButtonElement | null =>
+  q<HTMLButtonElement>('button', options);
 
 /** Delete in the open ⋮ menu of a message. */
 export function findDeleteMenuItem(): HTMLButtonElement | null {
-  const menu = q('.cdk-overlay-container [role="menu"]');
+  const menu = q(AISTUDIO.openMenu.sel);
   return menu && findButtonByIcon(menu, AISTUDIO.deleteIcon.sel);
+}
+
+/** A button that looks like AI Studio's own ones in the row under a message. `options` is the ⋮ of that row. */
+export function createTurnButton(options: Element, iconName: string): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'ms-button-borderless ms-button-icon';
+  btn.setAttribute('ms-button', '');
+  // AI Studio's styles for this row only apply to elements with its generated `_ngcontent-…` attribute.
+  for (const { name } of Array.from(options.attributes)) if (name.startsWith('_ngcontent')) btn.setAttribute(name, '');
+  const icon = document.createElement('span');
+  icon.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = iconName;
+  btn.append(icon);
+  return btn;
 }
 
 /**
@@ -200,6 +234,7 @@ export const getPromptBoxButtons = (): HTMLButtonElement[] =>
 export const getPromptMediaCards = (): HTMLElement[] => qa(AISTUDIO.promptMediaCard.sel);
 
 export interface PromptMediaCardInfo {
+  /** Empty while the card has no name yet. */
   name: string;
   thumbnailUrl?: string;
   tokenText?: string;
@@ -209,8 +244,8 @@ export interface PromptMediaCardInfo {
 }
 
 /**
- * Reads an attachment card from the prompt box DOM. Only a fallback: the attachments bridge
- * (`prompt-attachments-bridge.js`) reads the same data from AI Studio's Angular state when it is hooked.
+ * Reads an attachment card from the prompt box. `prompt-attachments-bridge.js` reads the attachments themselves
+ * from AI Studio's Angular state; the cards add what is only shown there (name, preview, token count, errors).
  */
 export function readPromptMediaCard(card: Element): PromptMediaCardInfo {
   const status = q('[data-test-id="status"]', card);
@@ -222,7 +257,7 @@ export function readPromptMediaCard(card: Element): PromptMediaCardInfo {
         ? 'AUDIO'
         : 'FILE';
   return {
-    name: q('.name', card)?.textContent?.trim() || 'Attachment',
+    name: q('.name', card)?.textContent?.trim() || '',
     thumbnailUrl: q<HTMLImageElement>('.preview-container img', card)?.getAttribute('src') || undefined,
     tokenText: q('[data-test-id="token-count"]', card)?.textContent?.trim() || undefined,
     kind,
@@ -311,11 +346,12 @@ export const getSystemInstructionsTextarea = (): HTMLTextAreaElement | null =>
   q<HTMLTextAreaElement>(AISTUDIO.systemInstructionsTextarea.sel);
 export const getDialogCloseButton = (): HTMLButtonElement | null => q<HTMLButtonElement>(AISTUDIO.dialogClose.sel);
 
-/** Elements inside which the quote button must not appear (prompt box, side panel, dialogs). */
+/** Elements inside which the quote button must not appear (prompt box, side panel, dialogs, message buttons). */
 export const QUOTE_DISALLOWED_ANCESTORS = [
   AISTUDIO.promptBox.sel,
   AISTUDIO.rightSidePanel.sel,
   AISTUDIO.dialog.sel,
+  AISTUDIO.turnActions.sel,
 ].join(', ');
 
 // ---------------------------------------------------------------------------------------------------------

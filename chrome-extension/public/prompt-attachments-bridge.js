@@ -10,6 +10,9 @@
  * (`totalTokenCount`, `mediaResolution`, `reset`) — with zero reliance on
  * Closure-minified property names — so it survives AI Studio frontend deploys.
  *
+ * It knows nothing about AI Studio's DOM: the content script adds what only the attachment cards show, and
+ * sends the selectors it needs with a request (all of them live in `pages/content/src/aistudio/dom.ts`).
+ *
  * Exposes a `window.postMessage` RPC protocol for the isolated content script to:
  *   - inspect current attachments & preparing/error status
  *   - detach current attachments into an in-memory stash (clearing AI Studio's shelf)
@@ -51,10 +54,10 @@
   function isPromptAttachmentsService(inst) {
     return Boolean(
       inst &&
-        typeof inst === 'object' &&
-        typeof inst.reset === 'function' &&
-        typeof inst.totalTokenCount === 'function' &&
-        typeof inst.mediaResolution === 'function',
+      typeof inst === 'object' &&
+      typeof inst.reset === 'function' &&
+      typeof inst.totalTokenCount === 'function' &&
+      typeof inst.mediaResolution === 'function',
     );
   }
 
@@ -262,48 +265,10 @@
     return false;
   }
 
-  function readDomMediaMetadata() {
-    var result = [];
-    try {
-      var cards = document.querySelectorAll('ms-prompt-box ms-prompt-media');
-      for (var i = 0; i < cards.length; i++) {
-        var card = cards[i];
-        var nameEl = card.querySelector('.name');
-        var imgEl = card.querySelector('.preview-container img');
-        var videoEl = card.querySelector('.preview-container video');
-        var tokenEl = card.querySelector('[data-test-id="token-count"]');
-        var statusEl = card.querySelector('[data-test-id="status"]');
-        var errorEl = card.querySelector('.token-status-error, .prompt-media-item-container.has-error');
-        var iconEl = card.querySelector('.thumbnail-icon');
-
-        var domKind = '';
-        if (card.querySelector('ms-prompt-image')) domKind = 'IMAGE';
-        else if (card.querySelector('ms-prompt-video')) domKind = 'VIDEO';
-        else if (card.querySelector('ms-prompt-audio')) domKind = 'AUDIO';
-        else if (card.querySelector('ms-prompt-file')) domKind = 'FILE';
-
-        result.push({
-          name: nameEl ? (nameEl.textContent || '').trim() : '',
-          thumbnailUrl: imgEl && imgEl.getAttribute('src') ? imgEl.getAttribute('src') : '',
-          hasVideoPreview: Boolean(videoEl && videoEl.getAttribute('src')),
-          tokenText: tokenEl ? (tokenEl.textContent || '').trim() : '',
-          hasStatusSpinner: Boolean(statusEl && !statusEl.classList.contains('token-status-error')),
-          hasError: Boolean(errorEl),
-          domKind: domKind,
-          iconName: iconEl ? (iconEl.textContent || '').trim() : '',
-        });
-      }
-    } catch (_) {
-      /* ignore DOM read errors */
-    }
-    return result;
-  }
-
   function summarizeEntries(rec) {
     var entries = Object.entries(rec || {}).filter(function (pair) {
       return Boolean(pair[1]);
     });
-    var domCards = readDomMediaMetadata();
     var items = [];
     var hasPreparing = false;
     var hasError = false;
@@ -311,38 +276,17 @@
     for (var i = 0; i < entries.length; i++) {
       var id = entries[i][0];
       var item = entries[i][1];
-      var dom = domCards.length === entries.length ? domCards[i] : null;
-
       var kind = inferKindFromItem(item);
-      if (kind === 'FILE' && dom && dom.domKind && dom.domKind !== 'FILE') {
-        kind = dom.domKind;
-      }
-
       var status = typeof item.status === 'string' ? item.status : 'READY';
       var mimeType = findStringProp(item, ['mimeType']);
-      var name =
-        (dom && dom.name) ||
-        findStringProp(item, ['name', 'displayName']) ||
-        (kind === 'YOUTUBE'
-          ? 'YouTube Video'
-          : kind === 'AUDIO'
-            ? 'Audio'
-            : kind === 'VIDEO'
-              ? 'Video'
-              : kind === 'IMAGE'
-                ? 'Image'
-                : 'Attachment');
-
-      var thumbnailUrl = (dom && dom.thumbnailUrl) || findImagePreviewUrlFromItem(item, kind);
+      var name = findStringProp(item, ['name', 'displayName']);
+      var thumbnailUrl = findImagePreviewUrlFromItem(item, kind);
       var tokenCount = typeof item.tokenCount === 'number' ? item.tokenCount : undefined;
       var duration = typeof item.duration === 'string' ? item.duration : undefined;
       var errorMessage = typeof item.errorMessage === 'string' ? item.errorMessage : undefined;
 
-      var itemError = status === 'ERROR' || Boolean(dom && dom.hasError);
-      var itemPreparing =
-        status === 'PREPARING' ||
-        status === 'CONVERTING' ||
-        (kind === 'VIDEO' && Boolean(dom && dom.hasStatusSpinner));
+      var itemError = status === 'ERROR';
+      var itemPreparing = status === 'PREPARING' || status === 'CONVERTING';
 
       if (itemPreparing) hasPreparing = true;
       if (itemError) hasError = true;
@@ -359,7 +303,6 @@
         hasError: itemError,
         errorMessage: errorMessage,
         tokenCount: tokenCount,
-        tokenText: dom && dom.tokenText ? dom.tokenText : undefined,
         duration: duration,
       });
     }
@@ -410,10 +353,7 @@
       // Primary path: dispatch a page-realm paste event onto AI Studio's [msFileCopyPaste]
       // container so AI Studio processes it via its native paste pipeline (which sets `ud`
       // dataUrl, enabling both the Inline media button and native preview modal).
-      var pasteTarget =
-        document.querySelector('ms-prompt-box .prompt-box-container[msfilecopypaste]') ||
-        document.querySelector('ms-prompt-box .prompt-box-container') ||
-        document.querySelector('.prompt-box-container');
+      var pasteTarget = document.querySelector(params.pasteTargetSelector);
 
       if (pasteTarget) {
         try {
@@ -442,9 +382,7 @@
       }
 
       // Fallback path: native hidden file input inside ms-add-media-button
-      var fileInput =
-        document.querySelector('ms-prompt-box input[type="file"][data-test-upload-file-input]') ||
-        document.querySelector('ms-prompt-box input[type="file"]');
+      var fileInput = document.querySelector(params.fileInputSelector);
       if (fileInput) {
         try {
           fileInput.files = dt.files;

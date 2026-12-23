@@ -13,6 +13,7 @@ import { quoteSelectionService } from '../services/quote-selection.service';
 import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
 import { networkResponseStore } from '../services/network-response-store';
 import { runSettingsUiService } from '../components/runSettings/RunSettingsInjector';
+import { getRunSettingsHost } from '../aistudio/dom';
 import { health } from '../aistudio/health';
 import { mcpClient } from '../core/mcp-client';
 import { systemInstructionsService } from '../services/system-instructions.service';
@@ -316,7 +317,7 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
     // Dev-only: force a System Instructions sync (opens Run settings/dialog if needed, then closes them).
     case 'sync-system-instructions': {
       const ok = await systemInstructionsService.syncIfNeeded(true);
-      return { ok, runSettingsOpen: Boolean(document.querySelector('ms-prompt-run-settings')) };
+      return { ok, runSettingsOpen: Boolean(getRunSettingsHost()) };
     }
 
     // Dev-only: patch persisted UI settings, e.g. {"toolCallTimeoutSec": 5}.

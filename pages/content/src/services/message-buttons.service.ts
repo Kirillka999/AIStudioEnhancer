@@ -4,7 +4,7 @@
  * Our button clicks AI Studio's own menu item, so AI Studio itself does the deleting. It asks for no
  * confirmation, so our button has to be pressed twice.
  */
-import { AISTUDIO, findDeleteMenuItem, getTurnOptions } from '../aistudio/dom';
+import { AISTUDIO, createTurnButton, findDeleteMenuItem, getTurnOptions, getTurnOptionsButton } from '../aistudio/dom';
 import { health, htmlSnippet } from '../aistudio/health';
 import { useUIStore } from '../stores/ui.store';
 
@@ -17,8 +17,8 @@ const MENU_TIMEOUT_MS = 1000;
 
 const CSS = `
   ${AISTUDIO.deleteMenuItem.sel} { display: none !important; }
-  /* The menu opens for a moment while our button deletes a message. It is a popover, so hide it, not its parent. */
-  html.${DELETING_CLASS} .cdk-overlay-container > * { opacity: 0 !important; }
+  /* The menu opens for a moment while our button deletes a message. */
+  html.${DELETING_CLASS} ${AISTUDIO.overlays.sel} { opacity: 0 !important; }
   .${DELETE_BUTTON_CLASS}.${CONFIRM_CLASS} {
     color: var(--color-error, light-dark(#ba1a1a, #ffb4ab)) !important;
     background-color: light-dark(rgba(186, 26, 26, 0.12), rgba(255, 180, 171, 0.16)) !important;
@@ -81,18 +81,8 @@ class MessageButtonsService {
   }
 
   private createButton(options: Element): HTMLButtonElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `ms-button-borderless ms-button-icon ${DELETE_BUTTON_CLASS}`;
-    btn.setAttribute('ms-button', '');
-    // AI Studio's styles for this row only apply to elements with its generated `_ngcontent-…` attribute.
-    for (const { name } of Array.from(options.attributes))
-      if (name.startsWith('_ngcontent')) btn.setAttribute(name, '');
-    const icon = document.createElement('span');
-    icon.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
-    icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = AISTUDIO.deleteIcon.sel;
-    btn.append(icon);
+    const btn = createTurnButton(options, AISTUDIO.deleteIcon.sel);
+    btn.classList.add(DELETE_BUTTON_CLASS);
 
     let confirmTimer: ReturnType<typeof setTimeout> | undefined;
     const setConfirming = (confirming: boolean) => {
@@ -114,7 +104,7 @@ class MessageButtonsService {
   private async deleteMessage(options: Element | null): Promise<void> {
     document.documentElement.classList.add(DELETING_CLASS);
     try {
-      options?.querySelector('button')?.click();
+      if (options) getTurnOptionsButton(options)?.click();
       const item = await waitFor(findDeleteMenuItem, MENU_TIMEOUT_MS);
       if (!item) {
         // Whatever did open becomes visible again below.
