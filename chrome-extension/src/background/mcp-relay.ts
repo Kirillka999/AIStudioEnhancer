@@ -10,17 +10,10 @@
  * leaves out unreachable servers without saying so. Here every tool is called `<server>.<tool>`, like the
  * local proxy does.
  */
-import type { RelayConfig, RelayServer } from '../../../pages/content/src/types/stores';
-
-export interface RelayTool {
-  name: string;
-  description: string;
-  input_schema: unknown;
-  schema: string;
-}
+import type { RelayConfig, RelayServer, Tool } from '../../../pages/content/src/types/stores';
 
 export interface RelayToolList {
-  tools: RelayTool[];
+  tools: Tool[];
   /** Server name -> why it has no tools. */
   errors: Record<string, string>;
 }
@@ -191,7 +184,7 @@ export class RelayClient {
     };
   }
 
-  private async fetchServerTools(server: RelayServer): Promise<RelayTool[]> {
+  private async fetchServerTools(server: RelayServer): Promise<Tool[]> {
     let response: Response;
     try {
       const header = toBase64(JSON.stringify({ [server.name]: serverPayload(server) }));
@@ -207,15 +200,11 @@ export class RelayClient {
     if (!response.ok || !Array.isArray(body?.tools)) throw new Error(describeHttpError(response, body));
     const tools = body.tools.filter(isRecord).filter(t => typeof t.name === 'string');
     if (tools.length === 0) throw new Error('No tools. Check the URL, the type and the headers');
-    return tools.map(tool => {
-      const inputSchema = isRecord(tool.parameters) ? tool.parameters : {};
-      return {
-        name: `${server.name}.${tool.name}`,
-        description: typeof tool.description === 'string' ? tool.description : '',
-        input_schema: inputSchema,
-        schema: JSON.stringify(inputSchema),
-      };
-    });
+    return tools.map(tool => ({
+      name: `${server.name}.${tool.name}`,
+      description: typeof tool.description === 'string' ? tool.description : '',
+      input_schema: isRecord(tool.parameters) ? tool.parameters : {},
+    }));
   }
 
   /**

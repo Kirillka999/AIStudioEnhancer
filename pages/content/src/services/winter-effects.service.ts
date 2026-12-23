@@ -10,18 +10,9 @@ import { useUIStore } from '../stores/ui.store';
 const STYLE_ID = 'ase-block-winter-effects';
 
 class WinterEffectsService {
-  private unsubscribeStore: (() => void) | null = null;
-
   public initialize(): void {
-    if (this.unsubscribeStore) return;
     this.apply(useUIStore.getState().blockWinterEffectsEnabled);
-    this.unsubscribeStore = useUIStore.subscribe(state => this.apply(state.blockWinterEffectsEnabled));
-  }
-
-  public cleanup(): void {
-    this.unsubscribeStore?.();
-    this.unsubscribeStore = null;
-    this.apply(false);
+    useUIStore.subscribe(state => this.apply(state.blockWinterEffectsEnabled));
   }
 
   private apply(enabled: boolean): void {

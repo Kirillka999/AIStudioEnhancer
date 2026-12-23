@@ -1,15 +1,12 @@
 /**
  * Content script entry point: renders tool-call cards and starts the services.
  */
-import './tailwind-input.css';
-import { createLogger, initializeLogger } from '@extension/shared/lib/logger';
+import { createLogger } from '@extension/shared/lib/logger';
 import { initDevDebugInspector } from './dev/debug-inspector';
 import { initialize as initializeRenderer } from './render_prescript/src/index';
 import { initializeAllServices } from './services';
 
 const logger = createLogger('content_script');
-
-initializeLogger();
 
 if (import.meta.env.MODE === 'development') {
   initDevDebugInspector();
@@ -23,4 +20,4 @@ try {
   logger.error('Could not start the tool-call renderer:', error);
 }
 
-initializeAllServices().catch(error => logger.error('Could not start the services:', error));
+initializeAllServices();

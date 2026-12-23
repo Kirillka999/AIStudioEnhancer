@@ -1,7 +1,7 @@
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createLogger } from '@extension/shared/lib/logger';
-import { injectRunSettingsStyles, removeRunSettingsStyles } from './styles';
+import { injectRunSettingsStyles } from './styles';
 import { RunSettingsSection } from './RunSettingsSection';
 import { McpSettingsModal } from './McpSettingsModal';
 import { CustomSttModal } from './CustomSttModal';
@@ -20,8 +20,6 @@ class RunSettingsUiService {
   private static instance: RunSettingsUiService | null = null;
 
   private isInitialized = false;
-  private observer: MutationObserver | null = null;
-  private ensureTimer: ReturnType<typeof setInterval> | null = null;
   private checkTimer: ReturnType<typeof setTimeout> | null = null;
 
   private sectionHost: HTMLDivElement | null = null;
@@ -51,32 +49,6 @@ class RunSettingsUiService {
     customSttService.setConfigModalRequester(() => this.openSttModal());
 
     logger.debug('RunSettingsUiService initialized');
-  }
-
-  public cleanup(): void {
-    if (!this.isInitialized) return;
-    this.isInitialized = false;
-
-    customSttService.setConfigModalRequester(null);
-
-    this.observer?.disconnect();
-    this.observer = null;
-
-    if (this.checkTimer) {
-      clearTimeout(this.checkTimer);
-      this.checkTimer = null;
-    }
-
-    if (this.ensureTimer) {
-      clearInterval(this.ensureTimer);
-      this.ensureTimer = null;
-    }
-
-    this.unmountSection();
-    this.unmountModal();
-    removeRunSettingsStyles();
-
-    logger.debug('RunSettingsUiService cleaned up');
   }
 
   public openModal(): void {
@@ -207,22 +179,6 @@ class RunSettingsUiService {
     );
   }
 
-  private unmountModal(): void {
-    if (this.modalRoot) {
-      try {
-        this.modalRoot.unmount();
-      } catch {
-        // ignore
-      }
-      this.modalRoot = null;
-    }
-    if (this.modalHost) {
-      this.modalHost.remove();
-      this.modalHost = null;
-    }
-    this.activeModal = null;
-  }
-
   private scheduleCheck(): void {
     if (this.checkTimer) return;
     this.checkTimer = setTimeout(() => {
@@ -234,17 +190,10 @@ class RunSettingsUiService {
   private startObservers(): void {
     if (!document.body) return;
 
-    this.observer = new MutationObserver(() => {
-      this.scheduleCheck();
-    });
-
-    this.observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
+    new MutationObserver(() => this.scheduleCheck()).observe(document.body, { childList: true, subtree: true });
 
     // Fallback check for late Angular hydration or SPA transitions
-    this.ensureTimer = setInterval(() => {
+    setInterval(() => {
       this.ensureSectionMounted();
     }, 1500);
   }

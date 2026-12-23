@@ -148,9 +148,6 @@ class CustomSttService {
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Listeners & callbacks
-  private captureClickHandler: ((e: MouseEvent) => void) | null = null;
-  private captureMouseDownHandler: ((e: MouseEvent) => void) | null = null;
-  private unsubscribeUI: (() => void) | null = null;
   private onRequestConfigModal: (() => void) | null = null;
 
   static getInstance(): CustomSttService {
@@ -186,42 +183,13 @@ class CustomSttService {
       }
     });
 
-    this.unsubscribeUI = useUIStore.subscribe((state, prevState) => {
+    useUIStore.subscribe((state, prevState) => {
       if (prevState.customSttEnabled && !state.customSttEnabled && this.isActive()) {
         void this.stopRecording();
       }
     });
 
     logger.debug('CustomSttService initialized');
-  }
-
-  public cleanup(): void {
-    if (!this.isInitialized) return;
-    this.isInitialized = false;
-
-    void this.teardownSession();
-
-    if (this.captureClickHandler) {
-      document.removeEventListener('click', this.captureClickHandler, true);
-      this.captureClickHandler = null;
-    }
-    if (this.captureMouseDownHandler) {
-      document.removeEventListener('mousedown', this.captureMouseDownHandler, true);
-      this.captureMouseDownHandler = null;
-    }
-    this.unsubscribeUI?.();
-    this.unsubscribeUI = null;
-
-    composerBridge.setIsDictatingProvider(() => false);
-    composerBridge.setBeforeUserSubmitHook(null);
-
-    this.restoreMicButton();
-    document.getElementById(TOAST_ID)?.remove();
-    if (this.toastTimer) {
-      clearTimeout(this.toastTimer);
-      this.toastTimer = null;
-    }
-    document.getElementById(STYLE_ID)?.remove();
   }
 
   private injectStyles(): void {
@@ -336,7 +304,7 @@ class CustomSttService {
   }
 
   private setupInterceptors(): void {
-    this.captureMouseDownHandler = (e: MouseEvent) => {
+    const onMouseDown = (e: MouseEvent) => {
       if (!useUIStore.getState().customSttEnabled) return;
       const btn = (e.target as Element | null)?.closest('button') ?? null;
       if (!isAiStudioMicButton(btn)) return;
@@ -345,7 +313,7 @@ class CustomSttService {
       e.stopPropagation();
     };
 
-    this.captureClickHandler = (e: MouseEvent) => {
+    const onClick = (e: MouseEvent) => {
       if (!useUIStore.getState().customSttEnabled) return;
       const btn = (e.target as Element | null)?.closest('button') ?? null;
       if (!isAiStudioMicButton(btn)) return;
@@ -358,8 +326,8 @@ class CustomSttService {
       void this.handleMicToggle();
     };
 
-    document.addEventListener('mousedown', this.captureMouseDownHandler, true);
-    document.addEventListener('click', this.captureClickHandler, true);
+    document.addEventListener('mousedown', onMouseDown, true);
+    document.addEventListener('click', onClick, true);
   }
 
   private async handleMicToggle(): Promise<void> {

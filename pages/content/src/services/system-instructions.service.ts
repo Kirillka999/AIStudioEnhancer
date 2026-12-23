@@ -13,7 +13,6 @@ import { createLogger } from '@extension/shared/lib/logger';
 import { useUIStore } from '../stores/ui.store';
 import { useToolStore } from '../stores/tool.store';
 import { generateInstructionsCompact } from './instruction-generator-compact';
-import { generateInstructionsJson } from './instruction-generator-json';
 import {
   AISTUDIO,
   findCloseRunSettingsButton,
@@ -72,11 +71,6 @@ function mergeMcpBlock(existing: string, mcpInstructions: string | null): string
   return `${cleaned}\n\n${block}`;
 }
 
-function isPlaceholderNoTools(text: string): boolean {
-  const trimmed = text.trim();
-  return !trimmed || trimmed.startsWith('# No tools available');
-}
-
 /** The System Instructions card, once it shows `text` (or the empty state when there is none). */
 function findCardShowing(text: string): HTMLElement | null {
   const card = getSystemInstructionsCard();
@@ -92,9 +86,6 @@ export class SystemInstructionsService {
   /** Chat URL -> the MCP instructions known to be saved there. */
   private lastSyncedByUrl = new Map<string, string>();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  private unsubscribeUI: (() => void) | null = null;
-  private unsubscribeTools: (() => void) | null = null;
-  private navigationUnsubscribers: Array<() => void> = [];
 
   static getInstance(): SystemInstructionsService {
     if (!SystemInstructionsService.instance) {
@@ -121,28 +112,12 @@ export class SystemInstructionsService {
     document.head.appendChild(style);
   }
 
-  /**
-   * Build the latest instructions string directly from the current tool & UI stores.
-   */
-  public getCurrentInstructions(): string {
-    const toolState = useToolStore.getState();
-    const uiState = useUIStore.getState();
-    const enabledTools = toolState.availableTools
-      .filter(t => toolState.isToolEnabled(t.name))
-      .map(t => ({
-        name: t.name,
-        description: t.description || '',
-        schema: typeof t.schema === 'string' ? t.schema : JSON.stringify(t.schema || t.input_schema || {}),
-      }));
-
-    if (enabledTools.length === 0) {
-      return '';
-    }
-
-    const prefs = uiState.preferences;
-    return prefs.promptMode === 'full'
-      ? generateInstructionsJson(enabledTools, prefs.customInstructions, prefs.customInstructionsEnabled)
-      : generateInstructionsCompact(enabledTools, prefs.customInstructions, prefs.customInstructionsEnabled);
+  /** The instructions for the tools that are on, or '' if there are none or MCP is off. */
+  private getCurrentInstructions(): string {
+    if (!useUIStore.getState().mcpEnabled) return '';
+    const { availableTools, isToolEnabled } = useToolStore.getState();
+    const enabledTools = availableTools.filter(t => isToolEnabled(t.name));
+    return enabledTools.length > 0 ? generateInstructionsCompact(enabledTools).trim() : '';
   }
 
   public initialize(): void {
@@ -150,56 +125,30 @@ export class SystemInstructionsService {
     this.isInitialized = true;
     this.ensureHideStyleInjected();
 
-    this.unsubscribeUI = useUIStore.subscribe((state, prevState) => {
-      if (state.mcpEnabled !== prevState.mcpEnabled) {
-        this.scheduleAutoSync(250, true);
-        return;
-      }
-      if (
-        state.preferences.promptMode !== prevState.preferences.promptMode ||
-        state.preferences.customInstructions !== prevState.preferences.customInstructions ||
-        state.preferences.customInstructionsEnabled !== prevState.preferences.customInstructionsEnabled
-      ) {
-        this.scheduleAutoSync(400);
-      }
+    useUIStore.subscribe((state, prevState) => {
+      if (state.mcpEnabled !== prevState.mcpEnabled) this.scheduleAutoSync(250, true);
     });
 
-    this.unsubscribeTools = useToolStore.subscribe((state, prevState) => {
+    useToolStore.subscribe((state, prevState) => {
       if (state.availableTools !== prevState.availableTools || state.enabledTools !== prevState.enabledTools) {
         this.scheduleAutoSync(700);
       }
     });
 
-    this.navigationUnsubscribers = [
-      // Google Drive's first autosave of `new_chat` keeps the same chat: its instructions are still in place.
-      chatNavigation.onAutosave((prevUrl, url) => {
-        const synced = this.lastSyncedByUrl.get(prevUrl);
-        if (synced !== undefined) this.lastSyncedByUrl.set(url, synced);
-      }),
-      // A different chat has its own System Instructions: re-sync once it has mounted.
-      chatNavigation.onChatChange((_prevUrl, url) => {
-        this.lastSyncedByUrl.delete(url);
-        this.scheduleAutoSync(1000);
-      }),
-    ];
+    // Google Drive's first autosave of `new_chat` keeps the same chat: its instructions are still in place.
+    chatNavigation.onAutosave((prevUrl, url) => {
+      const synced = this.lastSyncedByUrl.get(prevUrl);
+      if (synced !== undefined) this.lastSyncedByUrl.set(url, synced);
+    });
+    // A different chat has its own System Instructions: re-sync once it has mounted.
+    chatNavigation.onChatChange((_prevUrl, url) => {
+      this.lastSyncedByUrl.delete(url);
+      this.scheduleAutoSync(1000);
+    });
 
     // Initial sync after AI Studio UI finishes mounting
     this.scheduleAutoSync(1500);
     logger.debug('SystemInstructionsService initialized');
-  }
-
-  public cleanup(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-    this.navigationUnsubscribers.forEach(fn => fn());
-    this.navigationUnsubscribers = [];
-    this.unsubscribeUI?.();
-    this.unsubscribeTools?.();
-    this.unsubscribeUI = null;
-    this.unsubscribeTools = null;
-    this.isInitialized = false;
   }
 
   public scheduleAutoSync(delayMs = 600, force = false): void {
@@ -217,9 +166,7 @@ export class SystemInstructionsService {
    * Called automatically on tool/state changes and before sending a user message.
    */
   public async syncIfNeeded(force = false): Promise<boolean> {
-    const mcpEnabled = useUIStore.getState().mcpEnabled;
-    const rawInstructions = mcpEnabled ? this.getCurrentInstructions() : '';
-    const effective = mcpEnabled && !isPlaceholderNoTools(rawInstructions) ? rawInstructions.trim() : '';
+    const effective = this.getCurrentInstructions();
 
     // Avoid opening the dialog on initial page load if MCP has no tools yet and we never synced anything
     const prevSynced = this.lastSyncedByUrl.get(window.location.href);
@@ -231,16 +178,6 @@ export class SystemInstructionsService {
       return true;
     }
 
-    return this.enqueueSync(effective);
-  }
-
-  /**
-   * Explicit user-triggered sync (e.g. from MCP popover or sidebar button).
-   */
-  public async syncNow(overrideInstructions?: string): Promise<boolean> {
-    const text = overrideInstructions !== undefined ? overrideInstructions : this.getCurrentInstructions();
-    const effective = !isPlaceholderNoTools(text) ? text.trim() : '';
-    if (!effective) return false;
     return this.enqueueSync(effective);
   }
 

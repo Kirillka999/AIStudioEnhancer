@@ -34,7 +34,6 @@ export interface CapturedGenerateResponse {
   ts: number;
   /** When its request was sent: tells which prompt it answers. */
   startedAt: number;
-  rawLength: number;
   rawPreview: string;
   extractedText: string;
   toolCalls: NetworkExtractedToolCall[];
@@ -205,7 +204,6 @@ class NetworkResponseStore {
         url,
         ts,
         startedAt: typeof data.startedAt === 'number' ? data.startedAt : ts,
-        rawLength: body.length,
         rawPreview: body.slice(0, 1500),
         extractedText,
         toolCalls,

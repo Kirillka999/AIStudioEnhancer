@@ -6,7 +6,6 @@
 **/build
 **/dist-zip
 **/coverage
-**/tailwind-output.css
 chrome-extension/manifest.js
 chrome-extension/pre-build.tsconfig.tsbuildinfo
 eslint.config.js

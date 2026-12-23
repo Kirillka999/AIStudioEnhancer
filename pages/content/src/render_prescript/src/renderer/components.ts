@@ -5,51 +5,11 @@ const formatDuration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)}ms
 // SVG icons as constants for reuse
 const ICONS = {
   CODE: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z" fill="currentColor"/></svg>',
-  PLAY: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>',
-  INSERT:
-    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 12l-7-7v4H2v6h7v4l7-7z" fill="currentColor"/></svg>',
-  ATTACH:
-    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="4" y="2" width="16" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 6h8M8 10h8M8 14h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
   SPINNER:
     '<svg width="16" height="16" viewBox="0 0 50 50"><circle cx="25" cy="25" r="20" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-dasharray="31.4 31.4" transform="rotate(-90 25 25)"><animateTransform attributeName="transform" type="rotate" from="0 25 25" to="360 25 25" dur="0.8s" repeatCount="indefinite"/></circle></svg>',
 };
 
-// Performance utility: Object pooling for DOM elements
-class ElementPool {
-  private static pools = new Map<string, HTMLElement[]>();
-
-  static get(tagName: string, className?: string): HTMLElement {
-    const key = `${tagName}:${className || ''}`;
-    const pool = this.pools.get(key) || [];
-
-    if (pool.length > 0) {
-      const element = pool.pop()!;
-      // Reset element state
-      element.innerHTML = '';
-      element.className = className || '';
-      element.removeAttribute('style');
-      return element;
-    }
-
-    const element = document.createElement(tagName);
-    if (className) element.className = className;
-    return element;
-  }
-
-  static release(element: HTMLElement): void {
-    const key = `${element.tagName.toLowerCase()}:${element.className}`;
-    const pool = this.pools.get(key) || [];
-
-    if (pool.length < 10) {
-      // Limit pool size
-      pool.push(element);
-      this.pools.set(key, pool);
-    }
-  }
-}
-
-// Performance utility: Create optimized DOM elements with minimal reflows
-const createOptimizedElement = (
+const createElement = (
   tagName: string,
   options: {
     className?: string;
@@ -59,9 +19,8 @@ const createOptimizedElement = (
     attributes?: Record<string, string>;
   } = {},
 ): HTMLElement => {
-  const element = ElementPool.get(tagName, options.className);
-
-  // Batch DOM operations to minimize reflows
+  const element = document.createElement(tagName);
+  if (options.className) element.className = options.className;
   if (options.textContent) element.textContent = options.textContent;
   if (options.innerHTML) element.innerHTML = options.innerHTML;
 
@@ -79,7 +38,7 @@ const createOptimizedElement = (
 };
 /** Add a "View raw" button that shows the text of the call. */
 export const addRawToggle = (container: HTMLElement, rawContent: string): void => {
-  const rawPanel = createOptimizedElement('div', {
+  const rawPanel = createElement('div', {
     className: 'function-results-panel xml-results-panel',
     styles: {
       display: 'none',
@@ -88,7 +47,7 @@ export const addRawToggle = (container: HTMLElement, rawContent: string): void =
     },
   });
 
-  const rawPre = createOptimizedElement('pre', {
+  const rawPre = createElement('pre', {
     textContent: rawContent,
     styles: {
       whiteSpace: 'pre-wrap',
@@ -101,7 +60,7 @@ export const addRawToggle = (container: HTMLElement, rawContent: string): void =
   });
   rawPanel.appendChild(rawPre);
 
-  const toggleBtn = createOptimizedElement('button', {
+  const toggleBtn = createElement('button', {
     className: 'raw-toggle',
     innerHTML: `${ICONS.CODE}<span>View raw</span>`,
     styles: {
@@ -122,45 +81,9 @@ export const addRawToggle = (container: HTMLElement, rawContent: string): void =
   container.append(toggleBtn, rawPanel);
 };
 
-/**
- * Optimized result display with efficient DOM operations and batch processing
- * Performance improvements: reduce DOM queries, batch operations, efficient element creation
- *
- * @param resultsPanel Results panel element
- * @param loadingIndicator Loading indicator element
- * @param success Whether the execution was successful
- * @param result Result or error message
- */
-export const displayResult = (
-  resultsPanel: HTMLDivElement,
-  loadingIndicator: HTMLDivElement,
-  success: boolean,
-  result: any,
-  durationMs?: number,
-): void => {
-  // Cache attributes for performance
+/** Shows the result or the error text in the card's results panel. */
+const displayResult = (resultsPanel: HTMLDivElement, success: boolean, result: any, durationMs?: number): void => {
   const callId = resultsPanel.getAttribute('data-call-id') || '';
-  const functionName = resultsPanel.getAttribute('data-function-name') || '';
-
-  // Efficient cleanup of previous results
-  const cleanupPreviousResults = () => {
-    // Remove loading indicator if present
-    if (loadingIndicator.parentNode === resultsPanel) {
-      resultsPanel.removeChild(loadingIndicator);
-    }
-
-    // Batch remove existing result content
-    const existingResults = resultsPanel.querySelectorAll(
-      '.function-result-success, .function-result-error, .result-header',
-    );
-    existingResults.forEach(el => resultsPanel.removeChild(el));
-
-    // Remove previous button container
-    const existingButtonContainer = resultsPanel.nextElementSibling;
-    if (existingButtonContainer?.classList.contains('insert-button-container')) {
-      existingButtonContainer.parentNode?.removeChild(existingButtonContainer);
-    }
-  };
 
   // Optimized error message processing
   const processErrorMessage = (errorResult: any): string => {
@@ -193,9 +116,7 @@ export const displayResult = (
     return errorMessage;
   };
 
-  // Clean up previous results
-  cleanupPreviousResults();
-  loadingIndicator.style.display = 'none';
+  resultsPanel.textContent = '';
   resultsPanel.classList.add('collapsed'); // start compact on every (re)render
 
   const CHEVRON =
@@ -209,26 +130,26 @@ export const displayResult = (
     charCount: number,
     errorInline?: string,
   ): HTMLDivElement => {
-    const header = createOptimizedElement('div', { className: 'result-header' }) as HTMLDivElement;
+    const header = createElement('div', { className: 'result-header' }) as HTMLDivElement;
 
-    const left = createOptimizedElement('span', { className: 'result-header-left' });
-    left.appendChild(createOptimizedElement('span', { className: `result-status-dot ${ok ? 'ok' : 'err'}` }));
+    const left = createElement('span', { className: 'result-header-left' });
+    left.appendChild(createElement('span', { className: `result-status-dot ${ok ? 'ok' : 'err'}` }));
     // Label: function name (or Result/Error), plus #callId when present.
     const label = ok ? 'Result' : 'Error'; // the card header already names the tool
-    left.appendChild(createOptimizedElement('span', { className: 'result-label', textContent: label }));
+    left.appendChild(createElement('span', { className: 'result-label', textContent: label }));
     if (callId) {
-      left.appendChild(createOptimizedElement('span', { className: 'result-callid', textContent: `#${callId}` }));
+      left.appendChild(createElement('span', { className: 'result-callid', textContent: `#${callId}` }));
     }
     if (!ok && errorInline) {
-      left.appendChild(createOptimizedElement('span', { className: 'result-error-inline', textContent: errorInline }));
+      left.appendChild(createElement('span', { className: 'result-error-inline', textContent: errorInline }));
     }
     const metaBits: string[] = [];
     metaBits.push(`${charCount.toLocaleString()} chars`);
     if (typeof durationMs === 'number') metaBits.push(formatDuration(durationMs));
-    left.appendChild(createOptimizedElement('span', { className: 'result-meta', textContent: metaBits.join(' · ') }));
+    left.appendChild(createElement('span', { className: 'result-meta', textContent: metaBits.join(' · ') }));
 
-    const right = createOptimizedElement('span', { className: 'result-header-right' });
-    const copyBtn = createOptimizedElement('button', {
+    const right = createElement('span', { className: 'result-header-right' });
+    const copyBtn = createElement('button', {
       className: 'result-copy-button',
       textContent: 'Copy',
       attributes: { title: 'Copy result to clipboard', type: 'button' },
@@ -245,7 +166,7 @@ export const displayResult = (
     };
     right.appendChild(copyBtn);
 
-    const toggleBtn = createOptimizedElement('button', {
+    const toggleBtn = createElement('button', {
       className: 'result-toggle',
       innerHTML: CHEVRON,
       attributes: { title: 'Show details', type: 'button' },
@@ -270,7 +191,7 @@ export const displayResult = (
     let rawResultText = '';
 
     // Create result content efficiently
-    const resultContent = createOptimizedElement('div', {
+    const resultContent = createElement('div', {
       className: 'function-result-success',
     });
 
@@ -302,13 +223,13 @@ export const displayResult = (
     resultsPanel.appendChild(makeSummaryHeader(true, rawResultText, displayText.length));
 
     const isTruncated = displayText.length > MAX_RESULT_DISPLAY_CHARS;
-    const pre = createOptimizedElement('pre', {
+    const pre = createElement('pre', {
       className: 'result-pre',
       textContent: isTruncated ? displayText.slice(0, MAX_RESULT_DISPLAY_CHARS) : displayText,
     });
     resultContent.appendChild(pre);
     if (isTruncated) {
-      const showAll = createOptimizedElement('button', {
+      const showAll = createElement('button', {
         className: 'result-show-all',
         textContent: `Show all (${displayText.length.toLocaleString()} chars)`,
         attributes: { type: 'button' },
@@ -327,7 +248,7 @@ export const displayResult = (
     const errorMessage = processErrorMessage(result);
     const inline = errorMessage.length > 120 ? errorMessage.slice(0, 120) + '…' : errorMessage;
 
-    const resultContent = createOptimizedElement('div', {
+    const resultContent = createElement('div', {
       className: 'function-result-error',
       textContent: errorMessage,
     });
@@ -410,7 +331,7 @@ export const setCardExecutionResult = (
 
   let resultsPanel = blockDiv.querySelector<HTMLDivElement>(':scope > .function-results-panel');
   if (!resultsPanel) {
-    resultsPanel = createOptimizedElement('div', {
+    resultsPanel = createElement('div', {
       className: 'function-results-panel collapsed',
       styles: {
         display: 'block',
@@ -428,10 +349,5 @@ export const setCardExecutionResult = (
     resultsPanel.style.display = 'block';
   }
 
-  const loadingIndicator = createOptimizedElement('div', {
-    className: 'function-results-loading',
-    textContent: 'Running…',
-  }) as HTMLDivElement;
-
-  displayResult(resultsPanel, loadingIndicator, success, result, durationMs);
+  displayResult(resultsPanel, success, result, durationMs);
 };

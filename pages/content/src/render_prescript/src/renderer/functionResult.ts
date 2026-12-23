@@ -1,4 +1,3 @@
-import { CONFIG } from '../core/config';
 import { applyThemeClass } from '../utils/themeDetector';
 import { createLogger } from '@extension/shared/lib/logger';
 

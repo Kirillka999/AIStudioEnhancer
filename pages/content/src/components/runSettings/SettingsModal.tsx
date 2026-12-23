@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { useUIStore } from '../../stores/ui.store';
 import { DiagnosticsRow } from './DiagnosticsRow';
+import { Modal } from './Modal';
 
 /** Read once: after an update the page's old script can no longer ask the browser for it. */
 const VERSION = chrome.runtime.getManifest().version;
@@ -67,85 +68,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const toolTimeoutSec = useUIStore(s => s.toolCallTimeoutSec);
   const setToolTimeoutSec = useUIStore(s => s.setToolCallTimeoutSec);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   return (
-    <div
-      className="ase-modal-backdrop"
-      role="presentation"
-      onMouseDown={e => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      onKeyDown={e => e.stopPropagation()}>
-      <div
-        className="ase-modal-surface ase-modal-surface--compact"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ase-settings-modal-title"
-        onMouseDown={e => e.stopPropagation()}>
-        <div className="ase-modal-header">
-          <div className="ase-modal-title-group">
-            <h2 id="ase-settings-modal-title" className="ase-modal-title">
-              Settings
-            </h2>
-            <span className="ase-status-pill">v{VERSION}</span>
-          </div>
-          <button type="button" className="ase-icon-btn" aria-label="Close settings" onClick={onClose}>
-            <span className="material-symbols-outlined notranslate" aria-hidden="true">
-              close
-            </span>
-          </button>
-        </div>
+    <Modal
+      id="ase-settings-modal-title"
+      title="Settings"
+      closeLabel="Close settings"
+      status={`v${VERSION}`}
+      compact
+      onClose={onClose}>
+      <div className="ase-modal-body">
+        <p className="ase-settings-section-title">Tool calls</p>
+        <SecondsField
+          id="ase-settings-tool-timeout"
+          label="Tool call timeout"
+          help="How long one MCP tool may run before it fails with a timeout error."
+          value={toolTimeoutSec}
+          min={5}
+          max={3600}
+          step={5}
+          onCommit={setToolTimeoutSec}
+        />
+        <SecondsField
+          id="ase-settings-unreachable-timeout"
+          label="Wait for an unreachable server"
+          help="Tool calls re-run when the MCP server is back; after this long Gemini gets an error instead (0 = at once)."
+          value={unreachableSec}
+          min={0}
+          max={3600}
+          step={10}
+          onCommit={setUnreachableSec}
+        />
 
-        <div className="ase-modal-body">
-          <p className="ase-settings-section-title">Tool calls</p>
-          <SecondsField
-            id="ase-settings-tool-timeout"
-            label="Tool call timeout"
-            help="How long one MCP tool may run before it fails with a timeout error."
-            value={toolTimeoutSec}
-            min={5}
-            max={3600}
-            step={5}
-            onCommit={setToolTimeoutSec}
-          />
-          <SecondsField
-            id="ase-settings-unreachable-timeout"
-            label="Wait for an unreachable server"
-            help="Tool calls re-run when the MCP server is back; after this long Gemini gets an error instead (0 = at once)."
-            value={unreachableSec}
-            min={0}
-            max={3600}
-            step={10}
-            onCommit={setUnreachableSec}
-          />
-
-          <p className="ase-settings-section-title">Diagnostics</p>
-          <DiagnosticsRow />
-        </div>
-
-        <div className="ase-modal-footer">
-          <div className="ase-footer-hint">
-            <span>Changes apply immediately</span>
-          </div>
-          <button type="button" className="ase-primary-btn" onClick={onClose}>
-            Done
-          </button>
-        </div>
+        <p className="ase-settings-section-title">Diagnostics</p>
+        <DiagnosticsRow />
       </div>
-    </div>
+
+      <div className="ase-modal-footer">
+        <div className="ase-footer-hint">
+          <span>Changes apply immediately</span>
+        </div>
+        <button type="button" className="ase-primary-btn" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </Modal>
   );
 };

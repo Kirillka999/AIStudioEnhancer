@@ -12,7 +12,7 @@ import { abTestBlockerService } from '../services/ab-test-blocker.service';
 import { quoteSelectionService } from '../services/quote-selection.service';
 import { toolTurnOrchestrator } from '../services/tool-turn-orchestrator';
 import { networkResponseStore } from '../services/network-response-store';
-import { runSettingsUiService } from '../components/runSettings';
+import { runSettingsUiService } from '../components/runSettings/RunSettingsInjector';
 import { health } from '../aistudio/health';
 import { mcpClient } from '../core/mcp-client';
 import { systemInstructionsService } from '../services/system-instructions.service';
@@ -283,7 +283,6 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           customSttEnabled: ui.customSttEnabled,
           customSttConfigured: Boolean(ui.customSttServerUrl.trim()),
           customSttStatus: customSttService.getStatus(),
-          preferences: ui.preferences,
         },
         injectedHosts: {
           runSettingsSection: Boolean(document.getElementById('aistudio-enhancer-run-settings')),

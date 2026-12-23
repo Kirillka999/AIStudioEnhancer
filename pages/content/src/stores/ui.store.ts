@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { createJSONStorage, devtools, persist } from 'zustand/middleware';
-import type { UserPreferences } from '../types/stores';
 import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('useUIStore');
@@ -8,7 +7,6 @@ const logger = createLogger('useUIStore');
 const STORAGE_KEY = 'aistudio-enhancer-ui-store';
 
 interface UIState {
-  preferences: UserPreferences;
   mcpEnabled: boolean; // Separate MCP toggle state that persists across page refreshes
   messageQueuesEnabled: boolean; // Toggle for message queueing while generating or running tools
   blockAbTestsEnabled: boolean; // Prevent AI Studio from opting GenerateContent requests into inline A/B voting
@@ -36,11 +34,6 @@ interface UIState {
 }
 
 const initialState = {
-  preferences: {
-    customInstructions: '',
-    customInstructionsEnabled: false,
-    promptMode: 'compact', // the token-efficient generator
-  } as UserPreferences,
   mcpEnabled: true, // Default to enabled - user must explicitly disable MCP
   messageQueuesEnabled: true, // Default to enabled - user can toggle off in Run settings
   blockAbTestsEnabled: true, // Default to enabled - prevent random inline A/B preference tests
@@ -116,7 +109,6 @@ export const useUIStore = create<UIState>()(
         name: STORAGE_KEY,
         storage: createJSONStorage(() => localStorage),
         partialize: state => ({
-          preferences: state.preferences,
           mcpEnabled: state.mcpEnabled, // Persist MCP toggle state across page refreshes
           messageQueuesEnabled: state.messageQueuesEnabled,
           blockAbTestsEnabled: state.blockAbTestsEnabled,
@@ -129,18 +121,6 @@ export const useUIStore = create<UIState>()(
           customSttServerUrl: state.customSttServerUrl,
           customSttApiKey: state.customSttApiKey,
         }),
-        // Deep-merge preferences so newly-added keys (e.g. promptMode)
-        // fall back to their defaults for users whose persisted blob predates them.
-        // Zustand's default merge is shallow and would replace the whole preferences
-        // object, dropping any key the persisted blob doesn't contain.
-        merge: (persisted, current) => {
-          const p = (persisted ?? {}) as Partial<UIState>;
-          return {
-            ...current,
-            ...p,
-            preferences: { ...current.preferences, ...(p.preferences ?? {}) },
-          };
-        },
       },
     ),
     { name: 'UIStore', store: 'ui' },

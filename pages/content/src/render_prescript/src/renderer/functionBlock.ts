@@ -7,11 +7,6 @@ import {
   splitJSONFunctionSegments,
   analyzeJSONSegment,
 } from '../parser/jsonFunctionParser';
-import { createLogger } from '@extension/shared/lib/logger';
-
-// Define custom property for tracking scroll state
-
-const logger = createLogger('FunctionBlockRenderer');
 
 const getBlockText = (block: HTMLElement): string => ((block.querySelector('code') ?? block).textContent || '').trim();
 
@@ -731,7 +726,7 @@ const ParamElementUtils = {
     return { preElement, contentWrapper };
   },
 
-  updateContent: (preElement: HTMLPreElement, displayValue: string, isStreaming: boolean): void => {
+  updateContent: (preElement: HTMLPreElement, displayValue: string): void => {
     const current = preElement.textContent || '';
     if (current === displayValue) return;
     // Append only the new tail when content grows monotonically (the common streaming case)
@@ -969,7 +964,7 @@ const renderCard = (
     const isParamStreaming = !isComplete;
     const paramId = `${cardId}-${paramName}`;
     PerformanceUtils.batchStreamingUpdate(paramId, () => {
-      createOrUpdateParamElement(paramsContainer!, paramName, extractedValue, cardId, isNewRender, isParamStreaming);
+      createOrUpdateParamElement(paramsContainer!, paramName, extractedValue, cardId, isParamStreaming);
     });
   });
 
@@ -1074,13 +1069,12 @@ export const renderFunctionCall = (block: HTMLPreElement): boolean => {
 /**
  * Create or update a parameter element in the function block
  */
-export const createOrUpdateParamElement = (
+const createOrUpdateParamElement = (
   container: HTMLDivElement,
   name: string,
   value: any,
   blockId: string,
-  isNewRender: boolean,
-  isStreaming: boolean = false,
+  isStreaming: boolean,
 ): void => {
   const paramId = `${blockId}-${name}`;
   const paramElementCache = elementQueryCache.get(container) || { lastCacheTime: Date.now() };
@@ -1126,7 +1120,8 @@ export const createOrUpdateParamElement = (
   const displayValue = typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
   const currentValue = paramValueElement.getAttribute('data-current-value');
 
-  if (currentValue === displayValue && !isStreaming) {
+  // The last update may bring no new text: it still has to end the streaming state, or the card never collapses.
+  if (currentValue === displayValue && !isStreaming && !paramValueElement.hasAttribute('data-streaming')) {
     return;
   }
 
@@ -1145,7 +1140,7 @@ export const createOrUpdateParamElement = (
 
     // The outer batchStreamingUpdate already coalesces at ~60fps; write synchronously
     // instead of deferring through another rAF (which added ~1 frame + risked interleaving).
-    ParamElementUtils.updateContent(preElement, displayValue, isStreaming);
+    ParamElementUtils.updateContent(preElement, displayValue);
     if (isStreaming) {
       ScrollUtils.performStreamingScroll(paramValueElement);
     }

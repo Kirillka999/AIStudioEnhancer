@@ -19,21 +19,8 @@ const CALL_FORMAT = `CALL FORMAT
 \`\`\`
 Scalar values inline; object/array values must be valid JSON.`;
 
-export const generateInstructionsCompact = (
-  tools: Array<{ name: string; schema: string; description: string }>,
-  customInstructions?: string,
-  customInstructionsEnabled?: boolean,
-): string => {
-  if (!tools || tools.length === 0) {
-    return '# No tools available\n\nConnect to the MCP server to see available tools.';
-  }
-
+export const generateInstructionsCompact = (tools: Array<{ name: string; description: string }>): string => {
   const index = tools.map(tool => `- ${tool.name} — ${oneLiner(tool.description)}`).join('\n');
-
-  const custom =
-    customInstructionsEnabled && customInstructions && customInstructions.trim()
-      ? `\n<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>`
-      : '';
 
   const mechanics = `HOW TO CALL A TOOL
 - Write the call as a fenced \`\`\`jsonl code block, on its own new line, as plain
@@ -96,5 +83,5 @@ These tools are explicitly enabled by the user. To invoke a tool, write a fenced
 in your reply. Once your reply finishes, the extension automatically executes all tool calls in
 parallel and sends back a single message containing every <function_result call_id="N"> block.
 
-${mechanics}${custom}`;
+${mechanics}`;
 };

@@ -526,10 +526,6 @@
       return { ok: true };
     }
 
-    if (action === 'get-stash-count') {
-      return { ok: true, stashCount: stashes.size };
-    }
-
     return { ok: false, error: 'Unknown action: ' + action };
   }
 

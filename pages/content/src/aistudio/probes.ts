@@ -330,8 +330,3 @@ export function startProbeSampling(): void {
   sampleRunButton();
   sampler = setInterval(sampleRunButton, SAMPLE_MS);
 }
-
-export function stopProbeSampling(): void {
-  if (sampler) clearInterval(sampler);
-  sampler = null;
-}

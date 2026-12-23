@@ -1143,7 +1143,3 @@ export function injectRunSettingsStyles(): void {
     styleEl.textContent = RUN_SETTINGS_CSS;
   }
 }
-
-export function removeRunSettingsStyles(): void {
-  document.getElementById(RUN_SETTINGS_STYLE_ID)?.remove();
-}

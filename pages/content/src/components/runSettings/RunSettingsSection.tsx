@@ -21,26 +21,37 @@ function loadCollapsedState(): boolean {
   }
 }
 
+const SettingRow: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="ase-setting-row">
+    <div className="ase-setting-label-wrap">
+      <p className="ase-setting-label">{label}</p>
+    </div>
+    <div className="ase-setting-actions">{children}</div>
+  </div>
+);
+
+const ToggleRow: React.FC<{ label: string; checked: boolean; onChange: (next: boolean) => void }> = props => (
+  <SettingRow label={props.label}>
+    <SlideSwitch checked={props.checked} ariaLabel={`Toggle ${props.label}`} onChange={props.onChange} />
+  </SettingRow>
+);
+
+const EditButton: React.FC<{ label: string; muted?: boolean; onClick: () => void }> = ({ label, muted, onClick }) => (
+  <button
+    type="button"
+    className={`ase-edit-btn${muted ? ' ase-edit-btn--muted' : ''}`}
+    aria-label={label}
+    onClick={onClick}>
+    Edit
+  </button>
+);
+
 export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
   onOpenMcpModal,
   onOpenSttModal,
   onOpenSettingsModal,
 }) => {
-  const mcpEnabled = useUIStore(s => s.mcpEnabled);
-  const setMCPEnabled = useUIStore(s => s.setMCPEnabled);
-  const messageQueuesEnabled = useUIStore(s => s.messageQueuesEnabled);
-  const setMessageQueuesEnabled = useUIStore(s => s.setMessageQueuesEnabled);
-  const blockAbTestsEnabled = useUIStore(s => s.blockAbTestsEnabled);
-  const setBlockAbTestsEnabled = useUIStore(s => s.setBlockAbTestsEnabled);
-  const blockWinterEffectsEnabled = useUIStore(s => s.blockWinterEffectsEnabled);
-  const setBlockWinterEffectsEnabled = useUIStore(s => s.setBlockWinterEffectsEnabled);
-  const quoteSelectionEnabled = useUIStore(s => s.quoteSelectionEnabled);
-  const setQuoteSelectionEnabled = useUIStore(s => s.setQuoteSelectionEnabled);
-  const typeAnywhereEnabled = useUIStore(s => s.typeAnywhereEnabled);
-  const setTypeAnywhereEnabled = useUIStore(s => s.setTypeAnywhereEnabled);
-  const customSttEnabled = useUIStore(s => s.customSttEnabled);
-  const customSttServerUrl = useUIStore(s => s.customSttServerUrl);
-  const setCustomSttEnabled = useUIStore(s => s.setCustomSttEnabled);
+  const ui = useUIStore();
   const [collapsed, setCollapsed] = useState<boolean>(loadCollapsedState);
 
   const toggleCollapsed = () => {
@@ -85,131 +96,42 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
 
       {!collapsed && (
         <>
-          <div className="ase-setting-row">
-            <div className="ase-setting-label-wrap">
-              <p className="ase-setting-label">MCP</p>
-            </div>
-            <div className="ase-setting-actions">
-              <McpStatus muted={!mcpEnabled} />
-              <button
-                type="button"
-                className={`ase-edit-btn${mcpEnabled ? '' : ' ase-edit-btn--muted'}`}
-                aria-label="Edit MCP servers and tools"
-                onClick={onOpenMcpModal}>
-                Edit
-              </button>
-              <SlideSwitch
-                checked={mcpEnabled}
-                ariaLabel="Toggle MCP"
-                onChange={next => setMCPEnabled(next, 'run-settings-toggle')}
-              />
-            </div>
-          </div>
-
-          <div className="ase-setting-row">
-            <div className="ase-setting-label-wrap">
-              <p className="ase-setting-label">Message queuing</p>
-            </div>
-            <div className="ase-setting-actions">
-              <SlideSwitch
-                checked={messageQueuesEnabled}
-                ariaLabel="Toggle Message queuing"
-                onChange={next => setMessageQueuesEnabled(next)}
-              />
-            </div>
-          </div>
-
-          <div className="ase-setting-row">
-            <div className="ase-setting-label-wrap">
-              <p className="ase-setting-label">Block A/B tests</p>
-            </div>
-            <div className="ase-setting-actions">
-              <SlideSwitch
-                checked={blockAbTestsEnabled}
-                ariaLabel="Toggle Block A/B tests"
-                onChange={next => setBlockAbTestsEnabled(next)}
-              />
-            </div>
-          </div>
-
-          <div className="ase-setting-row">
-            <div className="ase-setting-label-wrap">
-              <p className="ase-setting-label">Block winter effects</p>
-            </div>
-            <div className="ase-setting-actions">
-              <SlideSwitch
-                checked={blockWinterEffectsEnabled}
-                ariaLabel="Toggle Block winter effects"
-                onChange={next => setBlockWinterEffectsEnabled(next)}
-              />
-            </div>
-          </div>
-
-          <div className="ase-setting-row">
-            <div className="ase-setting-label-wrap">
-              <p className="ase-setting-label">Quote selection</p>
-            </div>
-            <div className="ase-setting-actions">
-              <SlideSwitch
-                checked={quoteSelectionEnabled}
-                ariaLabel="Toggle Quote selection"
-                onChange={next => setQuoteSelectionEnabled(next)}
-              />
-            </div>
-          </div>
-
-          <div className="ase-setting-row">
-            <div className="ase-setting-label-wrap">
-              <p className="ase-setting-label">Type anywhere</p>
-            </div>
-            <div className="ase-setting-actions">
-              <SlideSwitch
-                checked={typeAnywhereEnabled}
-                ariaLabel="Toggle Type anywhere"
-                onChange={next => setTypeAnywhereEnabled(next)}
-              />
-            </div>
-          </div>
-
-          <div className="ase-setting-row">
-            <div className="ase-setting-label-wrap">
-              <p className="ase-setting-label">Custom STT</p>
-            </div>
-            <div className="ase-setting-actions">
-              <button
-                type="button"
-                className={`ase-edit-btn${customSttEnabled ? '' : ' ase-edit-btn--muted'}`}
-                aria-label="Edit Custom STT settings"
-                onClick={onOpenSttModal}>
-                Edit
-              </button>
-              <SlideSwitch
-                checked={customSttEnabled}
-                ariaLabel="Toggle Custom STT"
-                onChange={next => {
-                  setCustomSttEnabled(next);
-                  if (next && !customSttServerUrl.trim()) {
-                    onOpenSttModal();
-                  }
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="ase-setting-row">
-            <div className="ase-setting-label-wrap">
-              <p className="ase-setting-label">Settings</p>
-            </div>
-            <div className="ase-setting-actions">
-              <button
-                type="button"
-                className="ase-edit-btn"
-                aria-label="Open AIStudioEnhancer settings"
-                onClick={onOpenSettingsModal}>
-                Edit
-              </button>
-            </div>
-          </div>
+          <SettingRow label="MCP">
+            <McpStatus muted={!ui.mcpEnabled} />
+            <EditButton label="Edit MCP servers and tools" muted={!ui.mcpEnabled} onClick={onOpenMcpModal} />
+            <SlideSwitch
+              checked={ui.mcpEnabled}
+              ariaLabel="Toggle MCP"
+              onChange={next => ui.setMCPEnabled(next, 'run-settings-toggle')}
+            />
+          </SettingRow>
+          <ToggleRow label="Message queuing" checked={ui.messageQueuesEnabled} onChange={ui.setMessageQueuesEnabled} />
+          <ToggleRow label="Block A/B tests" checked={ui.blockAbTestsEnabled} onChange={ui.setBlockAbTestsEnabled} />
+          <ToggleRow
+            label="Block winter effects"
+            checked={ui.blockWinterEffectsEnabled}
+            onChange={ui.setBlockWinterEffectsEnabled}
+          />
+          <ToggleRow
+            label="Quote selection"
+            checked={ui.quoteSelectionEnabled}
+            onChange={ui.setQuoteSelectionEnabled}
+          />
+          <ToggleRow label="Type anywhere" checked={ui.typeAnywhereEnabled} onChange={ui.setTypeAnywhereEnabled} />
+          <SettingRow label="Custom STT">
+            <EditButton label="Edit Custom STT settings" muted={!ui.customSttEnabled} onClick={onOpenSttModal} />
+            <SlideSwitch
+              checked={ui.customSttEnabled}
+              ariaLabel="Toggle Custom STT"
+              onChange={next => {
+                ui.setCustomSttEnabled(next);
+                if (next && !ui.customSttServerUrl.trim()) onOpenSttModal();
+              }}
+            />
+          </SettingRow>
+          <SettingRow label="Settings">
+            <EditButton label="Open AIStudioEnhancer settings" onClick={onOpenSettingsModal} />
+          </SettingRow>
 
           {/* Full diagnostics live in Settings; here only a failing check is surfaced. */}
           <DiagnosticsRow onlyWhenFailing />

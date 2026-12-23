@@ -94,14 +94,6 @@ const baseStyles = `
     border: 1px solid var(--dark-border);
   }
   
-  /* Optimized stabilized blocks */
-  .function-block-stabilized {
-    position: fixed !important;
-    z-index: 1000 !important;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.2) !important;
-    transform: translate3d(0,0,0); /* Hardware acceleration */
-  }
-  
   /* Optimized function name styles - Always visible header */
   .function-name {
     font-weight: 600;
@@ -465,17 +457,6 @@ const baseStyles = `
     color: var(--dark-text);
   }
   
-  /* Optimized large content styles */
-  .large-content {
-    position: relative;
-    contain: layout;
-  }
-  
-  .large-content::after,
-  .content-truncated {
-    display: none;
-  }
-  
   /* Optimized streaming parameter styles with hardware acceleration */
   .param-value[data-streaming="true"] {
     padding: 0;
@@ -687,29 +668,6 @@ const baseStyles = `
     color: var(--dark-warning);
   }
   
-/* Virtual scrolling container optimizations */
-  .virtual-viewport {
-    contain: layout style paint;
-    will-change: scroll-position;
-    transform: translate3d(0, 0, 0);
-    backface-visibility: hidden;
-    -webkit-overflow-scrolling: touch;
-  }
-  
-  .virtual-spacer {
-    contain: layout style;
-    will-change: height, transform;
-  }
-  
-  .param-value[data-streaming="true"] .virtual-viewport {
-    scroll-behavior: auto !important;
-  }
-  
-  .param-value[data-streaming="true"] .virtual-viewport pre {
-    will-change: transform, contents;
-    contain: layout style paint;
-  }
-  
   /* Enhanced function block states */
   .function-block.function-loading {
     background: linear-gradient(135deg, 
@@ -748,17 +706,6 @@ const baseStyles = `
     0%, 100% { border-color: rgba(26, 115, 232, 0.2); }
     50% { border-color: rgba(26, 115, 232, 0.4); }
   }
-
-  /* Optimized incomplete tag */
-  .incomplete-tag {
-    border-left: 3px dashed var(--light-primary) !important;
-    background-color: var(--light-primary-surface) !important;
-  }
-  
-  .function-block.theme-dark .incomplete-tag {
-    border-left: 3px dashed var(--dark-primary) !important;
-    background-color: var(--dark-primary-surface) !important;
-  }
   
   /* Optimized button container */
   .function-buttons {
@@ -773,10 +720,7 @@ const baseStyles = `
   }
 
   /* Unified button base styles */
-  .raw-toggle,
-  .execute-button,
-  .insert-result-button,
-  .attach-file-button {
+  .raw-toggle {
     padding: var(--spacing-sm) var(--spacing-lg);
     border-radius: var(--border-radius-sm);
     font-size: 13px;
@@ -795,9 +739,6 @@ const baseStyles = `
   }
   
   /* Optimized active states with hardware acceleration */
-  .execute-button:active,
-  .insert-result-button:active,
-  .attach-file-button:active,
   .raw-toggle:active {
     transform: translateY(1px) translate3d(0,0,0);
     box-shadow: 0 0 1px rgba(0,0,0,0.12);
@@ -826,44 +767,6 @@ const baseStyles = `
   .function-block.theme-dark .raw-toggle:hover {
     background: #3c4043;
     color: var(--dark-text);
-  }
-  
-  /* Consolidated primary button styles - light theme */
-  .function-block.theme-light .execute-button,
-  .function-block:not(.theme-dark) .execute-button,
-  .function-block.theme-light .insert-result-button,
-  .function-block.theme-light .attach-file-button,
-  .function-block:not(.theme-dark) .insert-result-button,
-  .function-block:not(.theme-dark) .attach-file-button {
-    background: var(--light-primary);
-    color: white;
-    background-image: linear-gradient(to bottom, var(--light-primary), var(--light-primary-hover));
-  }
-  
-  .function-block.theme-light .execute-button:hover,
-  .function-block:not(.theme-dark) .execute-button:hover,
-  .function-block.theme-light .insert-result-button:hover,
-  .function-block.theme-light .attach-file-button:hover,
-  .function-block:not(.theme-dark) .insert-result-button:hover,
-  .function-block:not(.theme-dark) .attach-file-button:hover {
-    background: var(--light-primary-hover);
-    background-image: linear-gradient(to bottom, var(--light-primary-hover), #1765cc);
-  }
-  
-  /* Consolidated primary button styles - dark theme */
-  .function-block.theme-dark .execute-button,
-  .function-block.theme-dark .insert-result-button,
-  .function-block.theme-dark .attach-file-button {
-    background: var(--dark-primary);
-    color: var(--light-text);
-    background-image: linear-gradient(to bottom, var(--dark-primary), var(--dark-primary-hover));
-  }
-  
-  .function-block.theme-dark .execute-button:hover,
-  .function-block.theme-dark .insert-result-button:hover,
-  .function-block.theme-dark .attach-file-button:hover {
-    background: var(--dark-primary-hover);
-    background-image: linear-gradient(to bottom, var(--dark-primary-hover), #6ca0e8);
   }
   
   /* Optimized function results panel */
@@ -907,12 +810,6 @@ const baseStyles = `
     margin-top: var(--spacing-md);
   }
   
-  .function-results-loading {
-    padding: 10px;
-    color: var(--light-text-secondary);
-    font-style: italic;
-  }
-  
   .function-result-success pre {
     margin: 0;
     padding: 10px;
@@ -932,17 +829,6 @@ const baseStyles = `
   .function-block.theme-dark .function-result-error {
     color: var(--dark-error);
     background-color: rgba(242, 139, 130, 0.1);
-  }
-  
-  /* Optimized XML pre element */
-  .xml-pre {
-    white-space: pre-wrap;
-    margin: 0;
-    padding: var(--spacing-md);
-    font-family: inherit;
-    font-size: 13px;
-    line-height: 1.5;
-    contain: layout style;
   }
   
   /* Optimized spinner with hardware acceleration for function name */
@@ -993,30 +879,6 @@ const baseStyles = `
     }
   }
   
-  /* Optimized spinner with hardware acceleration */
-  .function-spinner {
-    display: inline-block;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-    flex-shrink: 0;
-    will-change: transform;
-    contain: layout style;
-  }
-  
-  /* Consolidated spinner theme styles */
-  .function-block.theme-light .function-spinner,
-  .function-block:not(.theme-dark) .function-spinner {
-    border: 2px solid rgba(26,115,232,0.3);
-    border-top: 2px solid var(--light-primary);
-  }
-  
-  .function-block.theme-dark .function-spinner {
-    border: 2px solid rgba(138, 180, 248, 0.3);
-    border-top: 2px solid var(--dark-primary);
-  }
-  
   /* Optimized keyframe with transform3d */
   @keyframes spin {
     0% { transform: rotate(0deg) translate3d(0,0,0); }
@@ -1027,139 +889,8 @@ const baseStyles = `
     position: relative;
   }
   
-  /* Optimized insert button container */
-  .insert-button-container {
-    margin-top: 10px;
-    margin-bottom: 10px;
-    display: flex;
-    justify-content: flex-end;
-    contain: layout;
-  }
-  
-  .insert-result-button {
-    padding: var(--spacing-xs) var(--spacing-md);
-  }
-  
-  /* Optimized button state styles */
-  .insert-result-button.insert-success,
-  .attach-file-button.attach-success {
-    background: var(--light-success) !important;
-    color: white !important;
-  }
-  
-  .insert-result-button.insert-error,
-  .attach-file-button.attach-error {
-    background: var(--light-error) !important;
-    color: white !important;
-  }
-  
-  .attach-file-button {
-    padding: var(--spacing-xs) var(--spacing-md);
-    margin-left: 6px;
-  }
-  
-  /* Optimized content transitions with hardware acceleration */
-  .function-content-wrapper {
-    position: relative;
-    width: 100%;
-    transition: opacity var(--transition-normal), transform var(--transition-normal);
-    will-change: opacity, transform;
-    contain: layout;
-  }
-  
-  .function-content-new {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-  }
-  
   [data-smooth-updating] {
     position: relative;
-  }
-  
-  /* Optimized function history panel */
-  .function-history-panel {
-    margin-top: 10px;
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-radius: var(--border-radius-sm);
-    font-size: 0.9em;
-    contain: layout style;
-  }
-  
-  /* Consolidated history panel theme styles */
-  .function-block.theme-light .function-history-panel,
-  .function-block:not(.theme-dark) .function-history-panel {
-    background-color: var(--light-surface-tertiary);
-    border: 1px solid #dadce0;
-    color: var(--light-text);
-  }
-  
-  .function-block.theme-dark .function-history-panel {
-    background-color: var(--dark-surface);
-    border: 1px solid var(--light-text-secondary);
-    color: var(--dark-text);
-  }
-  
-  .function-history-header {
-    font-weight: bold;
-    margin-bottom: 5px;
-  }
-  
-  .function-execution-info {
-    margin-bottom: var(--spacing-sm);
-    line-height: 1.4;
-  }
-  
-  /* Base re-execute button styles */
-  .function-reexecute-button {
-    border: none;
-    padding: var(--spacing-sm) var(--spacing-lg);
-    border-radius: var(--border-radius-sm);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all var(--transition-normal);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.12);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    will-change: transform, box-shadow;
-    contain: layout style;
-    transform: translate3d(0, 0, 0);
-    backface-visibility: hidden;
-    min-height: 32px;
-    min-width: 80px;
-  }
-
-  .function-reexecute-button:active {
-    transform: translateY(1px) translate3d(0,0,0);
-    box-shadow: 0 0 1px rgba(0,0,0,0.12);
-  }
-
-  /* Consolidated re-execute button theme styles */
-  .function-block.theme-light .function-reexecute-button,
-  .function-block:not(.theme-dark) .function-reexecute-button {
-    background: var(--light-primary);
-    color: white;
-    background-image: linear-gradient(to bottom, var(--light-primary), var(--light-primary-hover));
-  }
-  
-  .function-block.theme-light .function-reexecute-button:hover,
-  .function-block:not(.theme-dark) .function-reexecute-button:hover {
-    background: var(--light-primary-hover);
-    background-image: linear-gradient(to bottom, var(--light-primary-hover), #1765cc);
-  }
-  
-  .function-block.theme-dark .function-reexecute-button {
-    background: var(--dark-primary);
-    color: var(--light-text);
-    background-image: linear-gradient(to bottom, var(--dark-primary), var(--dark-primary-hover));
-  }
-  
-  .function-block.theme-dark .function-reexecute-button:hover {
-    background: var(--dark-primary-hover);
-    background-image: linear-gradient(to bottom, var(--dark-primary-hover), #6ca0e8);
   }
 
   /* Execution status accent on the block */
@@ -1200,19 +931,9 @@ const baseStyles = `
   .result-status-dot.err { background-color: var(--light-error); }
   .function-block.theme-dark .result-status-dot.err { background-color: var(--dark-error); }
   .result-label { font-weight: 600; }
-  .result-timing {
-    opacity: 0.75;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    background-color: rgba(0,0,0,0.05);
-    padding: 1px 6px;
-    border-radius: var(--border-radius-sm);
-  }
-  .function-block.theme-dark .result-timing { background-color: rgba(255,255,255,0.08); }
 
   /* Small ghost buttons in the result header/body */
   .result-copy-button,
-  .result-expand-button,
   .result-show-all {
     background: none;
     border: 1px solid var(--light-border-tertiary);
@@ -1225,13 +946,10 @@ const baseStyles = `
     transition: background-color var(--transition-fast);
   }
   .result-copy-button:hover,
-  .result-expand-button:hover,
   .result-show-all:hover { background-color: rgba(0,0,0,0.06); }
   .function-block.theme-dark .result-copy-button,
-  .function-block.theme-dark .result-expand-button,
   .function-block.theme-dark .result-show-all { border-color: var(--dark-border-tertiary); }
   .function-block.theme-dark .result-copy-button:hover,
-  .function-block.theme-dark .result-expand-button:hover,
   .function-block.theme-dark .result-show-all:hover { background-color: rgba(255,255,255,0.08); }
 
   /* Result body */
@@ -1373,11 +1091,7 @@ const baseStyles = `
   }
   .function-block .expand-button:hover { opacity: 1; background: var(--mcp-fill-strong) !important; }
 
-  .function-block .execute-button,
-  .function-block .raw-toggle,
-  .function-block .insert-result-button,
-  .function-block .attach-file-button,
-  .function-block .function-reexecute-button {
+  .function-block .raw-toggle {
     height: 28px;
     min-height: 0;
     min-width: 0;
@@ -1391,41 +1105,14 @@ const baseStyles = `
     gap: 5px !important;
     line-height: 1;
   }
-  .function-block .execute-button svg,
-  .function-block .raw-toggle svg,
-  .function-block .insert-result-button svg,
-  .function-block .attach-file-button svg { width: 12px; height: 12px; }
-  .function-block .execute-button {
-    background: currentColor !important;
-    border: 1px solid transparent !important;
-  }
-  /* Button text sits on a currentColor fill, so flip it to the card background. */
-  .function-block.theme-dark .execute-button > *,
-  .function-block.theme-dark .execute-button { color: #111 !important; }
-  .function-block:not(.theme-dark) .execute-button > *,
-  .function-block:not(.theme-dark) .execute-button { color: #fff !important; }
-  .function-block.theme-dark .execute-button { background: #ececec !important; }
-  .function-block:not(.theme-dark) .execute-button { background: #1f1f1f !important; }
-  .function-block .execute-button:hover { opacity: 0.85; }
-  .function-block .execute-button:disabled { opacity: 0.5; cursor: default; }
-  .function-block .execute-button:disabled > svg:first-child { display: none; } /* spinner replaces the play icon */
+  .function-block .raw-toggle svg { width: 12px; height: 12px; }
 
-  .function-block .raw-toggle,
-  .function-block .insert-result-button,
-  .function-block .attach-file-button,
-  .function-block .function-reexecute-button {
+  .function-block .raw-toggle {
     background: transparent !important;
     color: inherit !important;
     border: 1px solid var(--mcp-line) !important;
   }
-  .function-block .raw-toggle:hover,
-  .function-block .insert-result-button:hover,
-  .function-block .attach-file-button:hover,
-  .function-block .function-reexecute-button:hover { background: var(--mcp-fill-strong) !important; }
-  .function-block .insert-result-button.insert-success,
-  .function-block .attach-file-button.attach-success { color: var(--light-success) !important; border-color: currentColor !important; }
-  .function-block .insert-result-button.insert-error,
-  .function-block .attach-file-button.attach-error { color: var(--light-error) !important; border-color: currentColor !important; }
+  .function-block .raw-toggle:hover { background: var(--mcp-fill-strong) !important; }
 
   /* Expanded body */
   .function-block .expandable-content {
@@ -1500,29 +1187,6 @@ const baseStyles = `
   }
   .function-block .function-result-error {
     margin: 0 14px 12px;
-  }
-  .function-block .function-results-loading { padding: 8px 12px; font-size: 12.5px; font-style: normal; opacity: 0.6; color: inherit; }
-  .function-block .insert-button-container {
-    margin: 0 !important;
-    padding: 0 12px 10px;
-    gap: 6px;
-    justify-content: flex-start !important;
-  }
-  .function-block .function-results-panel.collapsed + .insert-button-container { padding-top: 0; }
-  /* History is detail: only inside an opened card, as one quiet line */
-  .function-block:not(.expanded) .function-history-panel { display: none !important; }
-  .function-block .function-history-header { display: none; }
-  .function-block .function-execution-info { display: inline; margin: 0 8px 0 0; opacity: 0.6; }
-  .function-block .function-execution-info br { display: none; }
-  .function-block .function-reexecute-button { display: inline-flex; vertical-align: middle; }
-  .function-block .function-history-panel {
-    margin: 0;
-    border: none !important;
-    border-top: 1px solid var(--mcp-line) !important;
-    border-radius: 0;
-    background: transparent !important;
-    font-size: 12.5px;
-    padding: 8px 12px;
   }
 
   /* Tool results in sent user messages */

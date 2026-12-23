@@ -99,10 +99,6 @@ class HealthRegistry {
       .filter((r): r is ProbeResult => r !== null);
   }
 
-  getDefinition(id: string): ProbeDefinition | undefined {
-    return this.probes.get(id);
-  }
-
   subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);

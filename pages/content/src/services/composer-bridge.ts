@@ -95,7 +95,6 @@ export class ComposerBridge {
 
   private isInitialized = false;
   private userTextarea: HTMLTextAreaElement | null = null;
-  private barHost: HTMLDivElement | null = null;
   private barShadow: ShadowRoot | null = null;
 
   private queuedMessages: QueuedUserMessage[] = [];
@@ -105,8 +104,6 @@ export class ComposerBridge {
   private beforeUserSubmitHook: (() => Promise<void>) | null = null;
   private isDictatingFn: () => boolean = () => false;
   private lastSttPartial = '';
-  private unsubscribeUIStore: (() => void) | null = null;
-  private unsubscribeAttachments: (() => void) | null = null;
   private overrideBtn: HTMLButtonElement | null = null;
   private lastOverrideMode: 'none' | 'stop' | 'run' = 'none';
 
@@ -116,11 +113,9 @@ export class ComposerBridge {
 
   private domObserver: MutationObserver | null = null;
   private observerThrottleTimer: ReturnType<typeof setTimeout> | null = null;
-  private ensureInterval: ReturnType<typeof setInterval> | null = null;
   private captureClickHandler: ((e: MouseEvent) => void) | null = null;
   private captureFocusHandler: ((e: FocusEvent) => void) | null = null;
   private savedDraft = '';
-  private unsubscribeNavigation: (() => void) | null = null;
 
   static getInstance(): ComposerBridge {
     if (!ComposerBridge.instance) {
@@ -227,10 +222,10 @@ export class ComposerBridge {
   public initialize(): void {
     if (this.isInitialized) return;
     this.isInitialized = true;
-    this.unsubscribeNavigation = chatNavigation.onChatChange(() => this.clearPendingForNavigation());
+    chatNavigation.onChatChange(() => this.clearPendingForNavigation());
 
     promptAttachmentsBridge.initialize();
-    this.unsubscribeAttachments = promptAttachmentsBridge.subscribe(() => {
+    promptAttachmentsBridge.subscribe(() => {
       this.syncCanSendState();
     });
 
@@ -239,7 +234,7 @@ export class ComposerBridge {
     this.setupGlobalInterceptors();
     this.setupObservers();
 
-    this.unsubscribeUIStore = useUIStore.subscribe((state, prevState) => {
+    useUIStore.subscribe((state, prevState) => {
       if (state.messageQueuesEnabled !== prevState.messageQueuesEnabled) {
         if (!state.messageQueuesEnabled && this.queuedMessages.length > 0) {
           // Restore queued messages (both text and attachments) back to the user's draft so nothing is lost
@@ -268,55 +263,6 @@ export class ComposerBridge {
     });
 
     logger.debug('ComposerBridge initialized');
-  }
-
-  public cleanup(): void {
-    this.unsubscribeAttachments?.();
-    this.unsubscribeAttachments = null;
-    promptAttachmentsBridge.cleanup();
-    this.unsubscribeUIStore?.();
-    this.unsubscribeUIStore = null;
-    this.domObserver?.disconnect();
-    this.unsubscribeNavigation?.();
-    this.unsubscribeNavigation = null;
-    this.domObserver = null;
-    if (this.observerThrottleTimer) {
-      clearTimeout(this.observerThrottleTimer);
-      this.observerThrottleTimer = null;
-    }
-    if (this.ensureInterval) {
-      clearInterval(this.ensureInterval);
-      this.ensureInterval = null;
-    }
-    if (this.captureClickHandler) {
-      document.removeEventListener('click', this.captureClickHandler, true);
-      this.captureClickHandler = null;
-    }
-    if (this.captureFocusHandler) {
-      document.removeEventListener('focusin', this.captureFocusHandler, true);
-      this.captureFocusHandler = null;
-    }
-
-    const nativeTa = this.getNativeTextarea();
-    if (nativeTa) {
-      nativeTa.classList.remove(NATIVE_HIDDEN_CLASS);
-      nativeTa.removeAttribute('aria-hidden');
-      nativeTa.tabIndex = 0;
-    }
-
-    document.querySelectorAll(`${AISTUDIO.runButtonHost.sel}.${RUN_HOST_HIDDEN_CLASS}`).forEach(el => {
-      el.classList.remove(RUN_HOST_HIDDEN_CLASS);
-    });
-    this.overrideBtn?.remove();
-    this.overrideBtn = null;
-    this.lastOverrideMode = 'none';
-
-    this.userTextarea?.remove();
-    this.userTextarea = null;
-    this.barHost?.remove();
-    this.barHost = null;
-    this.barShadow = null;
-    this.isInitialized = false;
   }
 
   public getNativeTextarea(): HTMLTextAreaElement | null {
@@ -461,21 +407,6 @@ export class ComposerBridge {
   }
 
   /**
-   * Insert text into the user's draft textarea (for explicit user-initiated UI actions, never for auto tool results).
-   */
-  public insertIntoUserDraft(text: string): boolean {
-    this.mountIfPossible();
-    const ta = this.getUserTextarea();
-    if (!ta) return false;
-    ta.value = ta.value ? `${ta.value}\n\n${text}` : text;
-    this.savedDraft = ta.value;
-    this.syncUserTextareaHeight(ta);
-    this.syncCanSendAttr(ta);
-    ta.focus();
-    return true;
-  }
-
-  /**
    * Send a system-generated message (e.g. combined `<function_result>` batch) through the hidden native
    * transport channel without touching the user's draft textarea, attachments, or losing their focus/cursor.
    */
@@ -497,10 +428,6 @@ export class ComposerBridge {
     if (!this.turnIssue) return;
     this.turnIssue = null;
     this.renderBar();
-  }
-
-  public hasTurnIssue(): boolean {
-    return this.turnIssue !== null;
   }
 
   public getTurnIssue(): TurnIssue | null {
@@ -711,7 +638,7 @@ export class ComposerBridge {
     });
 
     // Periodic safety check for Angular SPA view replacements
-    this.ensureInterval = setInterval(() => {
+    setInterval(() => {
       this.mountIfPossible();
       this.pullUnexpectedNativeText();
       this.syncRunButtonPresentation();
@@ -894,11 +821,9 @@ export class ComposerBridge {
       host.addEventListener('click', (e: Event) => e.stopPropagation());
       host.addEventListener('mousedown', (e: Event) => e.stopPropagation());
       promptBox.prepend(host);
-      this.barHost = host;
       this.barShadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
       this.renderBar();
     } else {
-      this.barHost = host;
       this.barShadow = host.shadowRoot;
     }
   }

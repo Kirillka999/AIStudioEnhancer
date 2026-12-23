@@ -48,19 +48,11 @@ const isPopupOpen = (): boolean =>
   Array.from(document.querySelectorAll(OPEN_POPUPS)).some(el => el.getClientRects().length > 0);
 
 class TypeAnywhereService {
-  private unsubscribeStore: (() => void) | null = null;
   private isListening = false;
 
   public initialize(): void {
-    if (this.unsubscribeStore) return;
     this.setListening(useUIStore.getState().typeAnywhereEnabled);
-    this.unsubscribeStore = useUIStore.subscribe(state => this.setListening(state.typeAnywhereEnabled));
-  }
-
-  public cleanup(): void {
-    this.unsubscribeStore?.();
-    this.unsubscribeStore = null;
-    this.setListening(false);
+    useUIStore.subscribe(state => this.setListening(state.typeAnywhereEnabled));
   }
 
   private setListening(on: boolean): void {

@@ -38,14 +38,6 @@ class ChatNavigationTracker {
     this.pollTimer = setInterval(() => this.check(), POLL_MS);
   }
 
-  stop(): void {
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    if (this.verifyTimer) clearTimeout(this.verifyTimer);
-    this.pollTimer = null;
-    this.verifyTimer = null;
-    this.anchorTurn = null;
-  }
-
   /** Returns a check that turns false once the user has switched to a different chat. */
   trackCurrentChat(): () => boolean {
     this.check();
@@ -57,23 +49,18 @@ class ChatNavigationTracker {
   }
 
   /** A busy chat (generating / tools running) is kept across an autosave even before any turn mounts. */
-  addBusyProvider(fn: () => boolean): () => void {
+  addBusyProvider(fn: () => boolean): void {
     this.busyProviders.push(fn);
-    return () => {
-      this.busyProviders = this.busyProviders.filter(f => f !== fn);
-    };
   }
 
   /** Fires on a real switch to a different chat (including a new_chat autosave that turned out not to be one). */
-  onChatChange(fn: Listener): () => void {
+  onChatChange(fn: Listener): void {
     this.chatChangeListeners.add(fn);
-    return () => this.chatChangeListeners.delete(fn);
   }
 
   /** Fires when `/prompts/new_chat` became `/prompts/<id>` in place (same chat, new URL). */
-  onAutosave(fn: Listener): () => void {
+  onAutosave(fn: Listener): void {
     this.autosaveListeners.add(fn);
-    return () => this.autosaveListeners.delete(fn);
   }
 
   /** Detect URL changes now. Safe to call as often as needed; returns true if a chat change was dispatched. */

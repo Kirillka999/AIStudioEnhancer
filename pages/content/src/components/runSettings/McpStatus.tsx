@@ -7,7 +7,7 @@ const plural = (count: string, last: number) => `${count} ${last === 1 ? 'server
 
 /** Connection state, tool source and number of servers in one short line, shown next to the MCP toggle. */
 export const McpStatus: React.FC<{ muted: boolean }> = ({ muted }) => {
-  const { status, isReconnecting, serverConfig, relayErrors, error } = useConnectionStore();
+  const { status, serverConfig, relayErrors, error } = useConnectionStore();
   const availableTools = useToolStore(s => s.availableTools);
 
   const isRelay = serverConfig.mode === 'relay';
@@ -24,7 +24,7 @@ export const McpStatus: React.FC<{ muted: boolean }> = ({ muted }) => {
   }
 
   const isConnected = status === 'connected';
-  const isConnecting = !isConnected && (isReconnecting || status === 'connecting' || status === 'reconnecting');
+  const isConnecting = status === 'reconnecting';
   const dot = isConnected ? 'connected' : isConnecting ? 'reconnecting' : 'error';
   const detail = isConnected ? servers : isConnecting ? 'connecting…' : 'not connected';
 

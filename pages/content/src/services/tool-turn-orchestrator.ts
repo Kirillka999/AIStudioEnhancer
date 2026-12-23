@@ -61,14 +61,6 @@ interface CollectedToolCall {
   numericCallId: number;
 }
 
-interface DeferredCardResult {
-  callId: string;
-  functionName: string;
-  ok: boolean;
-  rawResult: any;
-  durationMs: number;
-}
-
 interface SettledToolCall {
   callId: string;
   functionName: string;
@@ -148,7 +140,8 @@ export class ToolTurnOrchestrator {
   private isInitialized = false;
   private processedTurnIds = new Set<string>();
   private pendingVirtualizedTurnId: string | null = null;
-  private deferredCardResults = new Map<string, DeferredCardResult[]>();
+  /** Statuses with no card to show them on yet: it is still being typed out, or its turn is off-screen. */
+  private pendingCardStatuses = new Map<CollectedToolCall, { turnId: string; paint: (card: HTMLElement) => void }>();
   private wasGenerating = false;
   /** The user pressed Stop on the current reply: its tool calls must not run. */
   private isStoppedByUser = false;
@@ -167,18 +160,14 @@ export class ToolTurnOrchestrator {
   private awaitingGenerationUntil = 0;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private observerThrottleTimer: ReturnType<typeof setTimeout> | null = null;
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private domObserver: MutationObserver | null = null;
-  private navigationUnsubscribers: Array<() => void> = [];
   private reSnapshotTimer: ReturnType<typeof setTimeout> | null = null;
 
   private activeBatch: {
     turnId: string;
     cancelled: boolean;
-    calls: CollectedToolCall[];
+    /** Calls that have no result yet. */
+    running: Set<CollectedToolCall>;
   } | null = null;
-
-  private promptSubmittedHandler: ((ev: Event) => void) | null = null;
 
   static getInstance(): ToolTurnOrchestrator {
     if (!ToolTurnOrchestrator.instance) {
@@ -207,11 +196,9 @@ export class ToolTurnOrchestrator {
   public initialize(): void {
     if (this.isInitialized) return;
     this.isInitialized = true;
-    this.navigationUnsubscribers = [
-      chatNavigation.addBusyProvider(() => this.isRunningTools() || composerBridge.isModelGenerating()),
-      chatNavigation.onChatChange(() => this.handleNavigation()),
-      networkResponseStore.onRequestChange(() => this.handleRequestChange()),
-    ];
+    chatNavigation.addBusyProvider(() => this.isRunningTools() || composerBridge.isModelGenerating());
+    chatNavigation.onChatChange(() => this.handleNavigation());
+    networkResponseStore.onRequestChange(() => this.handleRequestChange());
 
     composerBridge.setToolsRunningProvider(() => this.isRunningTools());
     composerBridge.setStopHandler(() => {
@@ -225,7 +212,7 @@ export class ToolTurnOrchestrator {
 
     this.snapshotExistingTurns();
 
-    this.promptSubmittedHandler = (ev: Event) => {
+    window.addEventListener('mcp:prompt-submitted', ev => {
       const detail = (ev as CustomEvent<{ isSystem?: boolean; submittedAt?: number }>).detail;
       this.lastPromptSubmittedAt = detail?.submittedAt ?? Date.now();
       this.isStoppedByUser = false;
@@ -244,58 +231,23 @@ export class ToolTurnOrchestrator {
         this.reSnapshotTimer = null;
       }
       composerBridge.syncRunButtonPresentation();
-    };
-    window.addEventListener('mcp:prompt-submitted', this.promptSubmittedHandler);
+    });
 
-    this.domObserver = new MutationObserver(() => {
+    new MutationObserver(() => {
       if (this.observerThrottleTimer) return;
       this.observerThrottleTimer = setTimeout(() => {
         this.observerThrottleTimer = null;
         this.checkGenerationState();
       }, 80);
-    });
-    this.domObserver.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
+    }).observe(document.body, { childList: true, subtree: true });
 
-    this.pollTimer = setInterval(() => {
+    setInterval(() => {
       // React to a chat switch (reset + snapshot) before looking at the new chat's turns.
       if (chatNavigation.check()) return;
       this.checkGenerationState();
     }, 250);
 
     logger.debug('ToolTurnOrchestrator initialized');
-  }
-
-  public cleanup(): void {
-    this.cancelActiveBatch();
-    if (this.settleTimer) {
-      clearTimeout(this.settleTimer);
-      this.settleTimer = null;
-    }
-    if (this.observerThrottleTimer) {
-      clearTimeout(this.observerThrottleTimer);
-      this.observerThrottleTimer = null;
-    }
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
-    if (this.reSnapshotTimer) {
-      clearTimeout(this.reSnapshotTimer);
-      this.reSnapshotTimer = null;
-    }
-    this.navigationUnsubscribers.forEach(fn => fn());
-    this.navigationUnsubscribers = [];
-    this.stopAutoRetry();
-    this.domObserver?.disconnect();
-    this.domObserver = null;
-    if (this.promptSubmittedHandler) {
-      window.removeEventListener('mcp:prompt-submitted', this.promptSubmittedHandler);
-      this.promptSubmittedHandler = null;
-    }
-    this.isInitialized = false;
   }
 
   public cancelActiveBatch(): void {
@@ -306,11 +258,10 @@ export class ToolTurnOrchestrator {
     if (this.activeBatch) {
       logger.debug(`Cancelling active tool batch for turn ${this.activeBatch.turnId}`);
       this.activeBatch.cancelled = true;
-      for (const c of this.activeBatch.calls) {
-        if (c.blockEl && c.blockEl.classList.contains('exec-running')) {
-          setCardExecutionResult(c.blockEl, false, 'Cancelled by user');
-        }
-      }
+      const { turnId, running } = this.activeBatch;
+      running.forEach(c =>
+        this.showOnCard(turnId, c, card => setCardExecutionResult(card, false, 'Cancelled by user')),
+      );
       this.activeBatch = null;
     }
     this.awaitingGenerationUntil = 0;
@@ -337,7 +288,7 @@ export class ToolTurnOrchestrator {
     this.stopAutoRetry();
     this.serverWaitSince.clear();
     this.pendingVirtualizedTurnId = null;
-    this.deferredCardResults.clear();
+    this.pendingCardStatuses.clear();
     this.wasGenerating = false;
     if (this.reSnapshotTimer) {
       clearTimeout(this.reSnapshotTimer);
@@ -413,9 +364,7 @@ export class ToolTurnOrchestrator {
   private checkGenerationState(): void {
     const generating = composerBridge.isModelGenerating();
 
-    if (this.deferredCardResults.size > 0) {
-      this.reconcileDeferredCardResults();
-    }
+    if (this.pendingCardStatuses.size > 0) this.showPendingCardStatuses();
 
     if (generating) {
       this.markReplyStarted();
@@ -544,36 +493,30 @@ export class ToolTurnOrchestrator {
     return collected;
   }
 
-  /**
-   * When a turn ran in the background while virtualized off-screen, apply its
-   * saved status badges & results once the user scrolls down and the cards mount.
-   */
-  private reconcileDeferredCardResults(): void {
-    for (const [turnId, results] of Array.from(this.deferredCardResults.entries())) {
-      const turnEl = document.getElementById(turnId);
-      if (!turnEl || !isTurnContentMounted(turnEl)) continue;
+  /** Paint a call's status on its card, now or as soon as the card is there. A newer status replaces a waiting one. */
+  private showOnCard(turnId: string, call: CollectedToolCall, paint: (card: HTMLElement) => void): void {
+    if (call.blockEl?.isConnected) paint(call.blockEl);
+    else this.pendingCardStatuses.set(call, { turnId, paint });
+  }
 
-      try {
-        processFunctionCalls();
-      } catch {
-        /* ignore */
-      }
-
-      const blocks = getCallCards(turnEl);
-      if (blocks.length === 0) continue;
-
-      // Cards may appear one by one while the reply is still being typed out: keep the rest for later.
-      const remaining = results.filter(res => {
-        const card = blocks.find(
-          b => b.dataset.mcpFunctionName === res.functionName && b.dataset.mcpCallId === res.callId,
-        );
-        if (card) setCardExecutionResult(card, res.ok, res.rawResult, res.durationMs);
-        return !card;
-      });
-
-      if (remaining.length === 0) this.deferredCardResults.delete(turnId);
-      else this.deferredCardResults.set(turnId, remaining);
+  private showPendingCardStatuses(): void {
+    try {
+      processFunctionCalls();
+    } catch {
+      /* ignore */
     }
+    this.pendingCardStatuses.forEach(({ turnId, paint }, call) => {
+      const turn = document.getElementById(turnId);
+      const card =
+        turn &&
+        getCallCards(turn).find(
+          b => b.dataset.mcpFunctionName === call.meta.functionName && b.dataset.mcpCallId === call.meta.callId,
+        );
+      if (!card) return;
+      this.pendingCardStatuses.delete(call);
+      call.blockEl = card;
+      paint(card);
+    });
   }
 
   private async onModelTurnCompleted(): Promise<void> {
@@ -713,24 +656,20 @@ export class ToolTurnOrchestrator {
   }
 
   private async executeTurnBatch(turnId: string, calls: CollectedToolCall[]): Promise<void> {
-    const batch = { turnId, cancelled: false, calls };
+    const batch = { turnId, cancelled: false, running: new Set(calls) };
     this.activeBatch = batch;
     composerBridge.syncRunButtonPresentation();
 
     const total = calls.length;
-    const deferredForTurn: DeferredCardResult[] = [];
 
     logger.debug(
       `Executing ${total} tool call(s) in parallel for turn ${turnId}:`,
       calls.map(c => `${c.meta.functionName}#${c.meta.callId}`),
     );
 
-    calls.forEach(c => {
-      if (c.blockEl) setCardExecutionState(c.blockEl, 'running');
-    });
+    calls.forEach(c => this.showOnCard(turnId, c, card => setCardExecutionState(card, 'running')));
 
-    // `isReady()` only means the client object is initialized; the connection itself is tracked in the store.
-    if (!mcpClient || !mcpClient.isReady() || useConnectionStore.getState().status !== 'connected') {
+    if (!this.isMcpConnected()) {
       this.activeBatch = null;
       composerBridge.syncRunButtonPresentation();
       logger.warn(`MCP not connected — ${total} tool call(s) for turn ${turnId} were not run`);
@@ -741,14 +680,11 @@ export class ToolTurnOrchestrator {
     const settledPromises = calls.map(async (call): Promise<SettledToolCall> => {
       const { callId, functionName, params, rawContent } = call.meta;
       const t0 = performance.now();
-      const showOnCard = (ok: boolean, rawResult: any) => {
+      const showResult = (ok: boolean, rawResult: any) => {
         if (batch.cancelled) return;
+        batch.running.delete(call);
         const durationMs = performance.now() - t0;
-        if (call.blockEl && document.contains(call.blockEl)) {
-          setCardExecutionResult(call.blockEl, ok, rawResult, durationMs);
-        } else {
-          deferredForTurn.push({ callId, functionName, ok, rawResult, durationMs });
-        }
+        this.showOnCard(turnId, call, card => setCardExecutionResult(card, ok, rawResult, durationMs));
       };
       try {
         const unreadable = findUnreadableParameter(rawContent);
@@ -760,22 +696,17 @@ export class ToolTurnOrchestrator {
         const result = await mcpClient.callTool(functionName, params);
         const output = extractRawResultText(result);
         // A tool that ran and failed answers with a normal result marked `isError`.
-        if (result?.isError === true) showOnCard(false, output);
-        else showOnCard(true, result);
+        if (result?.isError === true) showResult(false, output);
+        else showResult(true, result);
         return { callId, functionName, ok: true, output };
       } catch (err) {
         const errorMsg = formatToolError(err);
-        showOnCard(false, errorMsg);
+        showResult(false, errorMsg);
         return { callId, functionName, ok: false, output: `ERROR: ${errorMsg}` };
       }
     });
 
     const settled = await Promise.allSettled(settledPromises);
-
-    if (deferredForTurn.length > 0) {
-      this.deferredCardResults.set(turnId, deferredForTurn);
-      this.reconcileDeferredCardResults();
-    }
 
     if (batch.cancelled) {
       logger.debug(`Tool batch for turn ${turnId} was cancelled — not sending results`);
@@ -946,9 +877,7 @@ export class ToolTurnOrchestrator {
     this.serverWaitSince.set(turnId, since);
     const deadline = since + timeoutMs;
     health.report('mcp-connection', 'warn', `${reason}; tool calls waited (turn ${turnId})`);
-    calls.forEach(c => {
-      if (c.blockEl && document.contains(c.blockEl)) setCardExecutionState(c.blockEl, 'waiting');
-    });
+    calls.forEach(c => this.showOnCard(turnId, c, card => setCardExecutionState(card, 'waiting')));
 
     if (Date.now() >= deadline) {
       void this.failCallsAsUnreachable(turnId, calls, reason, Math.round((Date.now() - since) / 1000));
@@ -979,10 +908,8 @@ export class ToolTurnOrchestrator {
     this.serverWaitSince.delete(turnId);
     const error = `${reason} (waited ${waitedSec}s). The tool did not run.`;
     logger.warn(`Giving up waiting for MCP for turn ${turnId}: ${error}`);
-    calls.forEach(c => {
-      if (c.blockEl && document.contains(c.blockEl)) setCardExecutionResult(c.blockEl, false, error);
-    });
-    const batch = { turnId, cancelled: false, calls };
+    calls.forEach(c => this.showOnCard(turnId, c, card => setCardExecutionResult(card, false, error)));
+    const batch = { cancelled: false };
     this.activeBatch = null;
     await this.deliverResults(
       turnId,
@@ -997,7 +924,7 @@ export class ToolTurnOrchestrator {
   }
 
   private isMcpConnected(): boolean {
-    return Boolean(mcpClient?.isReady()) && useConnectionStore.getState().status === 'connected';
+    return useConnectionStore.getState().status === 'connected';
   }
 
   /**

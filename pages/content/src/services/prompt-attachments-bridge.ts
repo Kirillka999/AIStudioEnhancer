@@ -102,7 +102,6 @@ class PromptAttachmentsBridge {
   private pending = new Map<string, PendingRequest>();
   private cachedState: PromptAttachmentsState = { ...EMPTY_STATE };
   private listeners = new Set<(state: PromptAttachmentsState) => void>();
-  private messageHandler: ((ev: MessageEvent) => void) | null = null;
 
   static getInstance(): PromptAttachmentsBridge {
     if (!PromptAttachmentsBridge.instance) {
@@ -115,7 +114,7 @@ class PromptAttachmentsBridge {
     if (this.isInitialized) return;
     this.isInitialized = true;
 
-    this.messageHandler = (ev: MessageEvent) => {
+    window.addEventListener('message', (ev: MessageEvent) => {
       if (ev.source !== window) return;
       const data = ev.data;
       if (!data || typeof data !== 'object') return;
@@ -133,25 +132,8 @@ class PromptAttachmentsBridge {
       if (data.source === EVT_SOURCE && data.type === 'attachments-changed' && data.state) {
         this.updateCachedState(data.state as PromptAttachmentsState);
       }
-    };
-
-    window.addEventListener('message', this.messageHandler);
+    });
     void this.refreshState();
-  }
-
-  public cleanup(): void {
-    if (this.messageHandler) {
-      window.removeEventListener('message', this.messageHandler);
-      this.messageHandler = null;
-    }
-    for (const [, entry] of this.pending) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error('PromptAttachmentsBridge cleaned up'));
-    }
-    this.pending.clear();
-    this.listeners.clear();
-    this.cachedState = { ...EMPTY_STATE };
-    this.isInitialized = false;
   }
 
   public subscribe(listener: (state: PromptAttachmentsState) => void): () => void {

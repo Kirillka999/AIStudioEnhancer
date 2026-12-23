@@ -11,7 +11,6 @@ interface ConnectionState {
   /** MCP relay only: server name -> why it has no tools. */
   relayErrors: Record<string, string>;
   error: string | null;
-  isReconnecting: boolean;
 
   setServerConfig: (config: Partial<ServerConfig>) => void;
   setRelayErrors: (errors: Record<string, string>) => void;
@@ -33,7 +32,6 @@ export const useConnectionStore = create<ConnectionState>()(
       },
       relayErrors: {},
       error: null,
-      isReconnecting: false,
 
       setServerConfig: config => {
         set(state => ({ serverConfig: { ...state.serverConfig, ...config } }));
@@ -43,7 +41,7 @@ export const useConnectionStore = create<ConnectionState>()(
       setRelayErrors: errors => set({ relayErrors: errors }),
 
       setConnected: () => {
-        set({ status: 'connected', error: null, isReconnecting: false });
+        set({ status: 'connected', error: null });
         logger.debug('Connected');
       },
 
@@ -51,14 +49,13 @@ export const useConnectionStore = create<ConnectionState>()(
         set(state => ({
           status: error ? 'error' : 'disconnected',
           error: error || state.error, // keep the last error if no new one was given
-          isReconnecting: false,
         }));
         logger.debug(`Disconnected. ${error ? 'Error: ' + error : ''}`);
       },
 
       startReconnecting: () => {
         if (get().status === 'connected') return;
-        set({ isReconnecting: true, status: 'reconnecting' });
+        set({ status: 'reconnecting' });
         logger.debug('Reconnecting...');
       },
     }),

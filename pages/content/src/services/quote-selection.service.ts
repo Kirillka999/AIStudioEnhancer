@@ -78,15 +78,6 @@ export class QuoteSelectionService {
   private activeCandidate: ActiveQuoteCandidate | null = null;
   private lastThemeDark: boolean | null = null;
 
-  private unsubscribeStore: (() => void) | null = null;
-  private onSelectionChangeBound: (() => void) | null = null;
-  private onMouseDownBound: ((e: MouseEvent) => void) | null = null;
-  private onMouseUpBound: ((e: MouseEvent) => void) | null = null;
-  private onKeyDownBound: ((e: KeyboardEvent) => void) | null = null;
-  private onScrollBound: (() => void) | null = null;
-  private onResizeBound: (() => void) | null = null;
-  private onBlurBound: (() => void) | null = null;
-
   static getInstance(): QuoteSelectionService {
     if (!QuoteSelectionService.instance) {
       QuoteSelectionService.instance = new QuoteSelectionService();
@@ -98,12 +89,12 @@ export class QuoteSelectionService {
     if (this.isInitialized) return;
     this.isInitialized = true;
 
-    this.onSelectionChangeBound = () => {
+    const onSelectionChange = () => {
       if (this.isPointerDown) return;
       this.scheduleEvaluate(40);
     };
 
-    this.onMouseDownBound = (e: MouseEvent) => {
+    const onMouseDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (target && this.host && (target === this.host || this.host.contains(target))) {
         return;
@@ -114,7 +105,7 @@ export class QuoteSelectionService {
       }
     };
 
-    this.onMouseUpBound = (e: MouseEvent) => {
+    const onMouseUp = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (target && this.host && (target === this.host || this.host.contains(target))) {
         return;
@@ -125,90 +116,38 @@ export class QuoteSelectionService {
       }
     };
 
-    this.onKeyDownBound = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         this.hideButton();
       }
     };
 
-    this.onScrollBound = () => {
+    const onMove = () => {
       if (this.activeCandidate) {
         this.hideButton();
       }
     };
 
-    this.onResizeBound = () => {
-      if (this.activeCandidate) {
-        this.hideButton();
-      }
-    };
-
-    this.onBlurBound = () => {
+    const onBlur = () => {
       this.isPointerDown = false;
       this.hideButton();
     };
 
-    document.addEventListener('selectionchange', this.onSelectionChangeBound);
-    document.addEventListener('mousedown', this.onMouseDownBound, true);
-    window.addEventListener('mouseup', this.onMouseUpBound, true);
-    document.addEventListener('keydown', this.onKeyDownBound, true);
-    window.addEventListener('scroll', this.onScrollBound, true);
-    window.addEventListener('resize', this.onResizeBound);
-    window.addEventListener('blur', this.onBlurBound);
+    document.addEventListener('selectionchange', onSelectionChange);
+    document.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('mouseup', onMouseUp, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    window.addEventListener('blur', onBlur);
 
-    this.unsubscribeStore = useUIStore.subscribe((state, prevState) => {
+    useUIStore.subscribe((state, prevState) => {
       if (state.quoteSelectionEnabled !== prevState.quoteSelectionEnabled && !state.quoteSelectionEnabled) {
         this.hideButton();
       }
     });
 
     logger.debug('QuoteSelectionService initialized');
-  }
-
-  public cleanup(): void {
-    if (this.evalTimer) {
-      clearTimeout(this.evalTimer);
-      this.evalTimer = null;
-    }
-    this.unsubscribeStore?.();
-    this.unsubscribeStore = null;
-
-    if (this.onSelectionChangeBound) {
-      document.removeEventListener('selectionchange', this.onSelectionChangeBound);
-      this.onSelectionChangeBound = null;
-    }
-    if (this.onMouseDownBound) {
-      document.removeEventListener('mousedown', this.onMouseDownBound, true);
-      this.onMouseDownBound = null;
-    }
-    if (this.onMouseUpBound) {
-      window.removeEventListener('mouseup', this.onMouseUpBound, true);
-      this.onMouseUpBound = null;
-    }
-    if (this.onKeyDownBound) {
-      document.removeEventListener('keydown', this.onKeyDownBound, true);
-      this.onKeyDownBound = null;
-    }
-    if (this.onScrollBound) {
-      window.removeEventListener('scroll', this.onScrollBound, true);
-      this.onScrollBound = null;
-    }
-    if (this.onResizeBound) {
-      window.removeEventListener('resize', this.onResizeBound);
-      this.onResizeBound = null;
-    }
-    if (this.onBlurBound) {
-      window.removeEventListener('blur', this.onBlurBound);
-      this.onBlurBound = null;
-    }
-
-    this.host?.remove();
-    this.host = null;
-    this.shadow = null;
-    this.button = null;
-    this.activeCandidate = null;
-    this.isPointerDown = false;
-    this.isInitialized = false;
   }
 
   public isVisible(): boolean {

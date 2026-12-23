@@ -32,8 +32,6 @@ class AbTestBlockerService {
     string,
     { resolve: (val: AbTestBlockerStatus) => void; timer: ReturnType<typeof setTimeout> }
   >();
-  private messageHandler: ((ev: MessageEvent) => void) | null = null;
-  private unsubscribeStore: (() => void) | null = null;
   private lastStatus: AbTestBlockerStatus = {
     hooked: false,
     enabled: true,
@@ -51,7 +49,7 @@ class AbTestBlockerService {
     if (this.isInitialized) return;
     this.isInitialized = true;
 
-    this.messageHandler = (ev: MessageEvent) => {
+    window.addEventListener('message', (ev: MessageEvent) => {
       if (ev.source !== window) return;
       const data = ev.data;
       if (!data || typeof data !== 'object') return;
@@ -72,36 +70,20 @@ class AbTestBlockerService {
       if (data.source === EVT_SOURCE && data.type === 'status' && data.status) {
         this.lastStatus = data.status as AbTestBlockerStatus;
       }
-    };
-
-    window.addEventListener('message', this.messageHandler);
+    });
 
     // Push initial persisted state immediately
     const initialEnabled = useUIStore.getState().blockAbTestsEnabled;
     this.lastStatus.enabled = initialEnabled;
     void this.syncEnabled(initialEnabled);
 
-    this.unsubscribeStore = useUIStore.subscribe((state, prevState) => {
+    useUIStore.subscribe((state, prevState) => {
       if (state.blockAbTestsEnabled !== prevState.blockAbTestsEnabled) {
         void this.syncEnabled(state.blockAbTestsEnabled);
       }
     });
 
     logger.debug(`AbTestBlockerService initialized (enabled=${initialEnabled})`);
-  }
-
-  public cleanup(): void {
-    this.unsubscribeStore?.();
-    this.unsubscribeStore = null;
-    if (this.messageHandler) {
-      window.removeEventListener('message', this.messageHandler);
-      this.messageHandler = null;
-    }
-    for (const [, entry] of this.pending) {
-      clearTimeout(entry.timer);
-    }
-    this.pending.clear();
-    this.isInitialized = false;
   }
 
   public getCachedStatus(): AbTestBlockerStatus {

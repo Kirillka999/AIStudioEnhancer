@@ -10,7 +10,6 @@ const logger = createLogger('useToolStore');
 interface ToolState {
   availableTools: Tool[];
   enabledTools: Set<string>; // names of enabled tools
-  isLoadingEnablement: boolean;
 
   setAvailableTools: (tools: Tool[]) => void;
   enableTool: (toolName: string) => void;
@@ -26,7 +25,6 @@ export const useToolStore = create<ToolState>()(
     (set, get) => ({
       availableTools: [],
       enabledTools: new Set(),
-      isLoadingEnablement: false,
 
       setAvailableTools: (tools: Tool[]) => {
         set({ availableTools: tools });
@@ -88,22 +86,20 @@ export const useToolStore = create<ToolState>()(
       },
 
       loadToolEnablementState: async () => {
-        set({ isLoadingEnablement: true });
         try {
           const [stored, known] = await Promise.all([getToolEnablementState(), getKnownTools()]);
           const current = get().availableTools.map(tool => tool.name);
           if (!current.length) {
-            set({ enabledTools: stored, isLoadingEnablement: false });
+            set({ enabledTools: stored });
             return;
           }
           const { enabled, known: nextKnown } = resolveEnablement(stored, known, current);
-          set({ enabledTools: enabled, isLoadingEnablement: false });
+          set({ enabledTools: enabled });
           if (enabled.size !== stored.size) await saveToolEnablementState(enabled);
           if (!known || nextKnown.size !== known.size) await saveKnownTools(nextKnown);
           logger.debug(`Tool enablement state loaded: ${enabled.size} names enabled`);
         } catch (error) {
           logger.error('[ToolStore] Failed to load tool enablement state:', error);
-          set({ isLoadingEnablement: false });
         }
       },
     }),

@@ -27,19 +27,10 @@ export interface ServerConfig {
   relay: RelayConfig;
 }
 
-export type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error' | 'reconnecting';
+export type ConnectionStatus = 'connected' | 'disconnected' | 'error' | 'reconnecting';
 
 export interface Tool {
   name: string;
   description: string;
-  /** `input_schema` as a JSON string. */
-  schema?: any;
-  input_schema: any;
-}
-
-/** Settings that shape the System Instructions text. */
-export interface UserPreferences {
-  customInstructions: string;
-  customInstructionsEnabled: boolean;
-  promptMode: 'full' | 'compact';
+  input_schema: unknown;
 }
