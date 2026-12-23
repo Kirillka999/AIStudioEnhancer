@@ -22,6 +22,7 @@ All controls live in a native-styled **AIStudioEnhancer** section at the bottom 
 | **MCP** | Connects to local or remote MCP servers, syncs tool definitions into System Instructions, and runs tool calls autonomously in parallel. |
 | **Message queuing** | Lets you compose and queue follow-up prompts (with attachments) while Gemini is generating or executing MCP tools. |
 | **Block A/B tests** | Prevents AI Studio from opting `GenerateContent` requests into random dual-model inline preference tests before requests are sent. |
+| **Block winter effects** | Hides the seasonal ice and snow animations AI Studio draws over the prompt box. |
 | **Quote selection** | Shows a floating **Quote** button when selecting text in any user or model turn, attaching the excerpt as a text file. |
 | **Custom STT** | Replaces AI Studio's microphone button with a custom real-time WebSocket speech-to-text backend. |
 

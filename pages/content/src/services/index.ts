@@ -12,6 +12,7 @@ import { networkResponseStore } from './network-response-store';
 import { customSttService } from './custom-stt.service';
 import { abTestBlockerService } from './ab-test-blocker.service';
 import { quoteSelectionService } from './quote-selection.service';
+import { winterEffectsService } from './winter-effects.service';
 import { runSettingsUiService } from '../components/runSettings';
 import { chatNavigation } from '../aistudio/navigation';
 import { registerProbes, startProbeSampling, stopProbeSampling } from '../aistudio/probes';
@@ -42,6 +43,7 @@ export async function initializeAllServices(): Promise<void> {
     chatNavigation.start();
     networkResponseStore.initialize();
     abTestBlockerService.initialize();
+    winterEffectsService.initialize();
     composerBridge.initialize();
     quoteSelectionService.initialize();
     customSttService.initialize();
@@ -66,6 +68,7 @@ export async function cleanupAllServices(): Promise<void> {
     customSttService.cleanup();
     quoteSelectionService.cleanup();
     composerBridge.cleanup();
+    winterEffectsService.cleanup();
     abTestBlockerService.cleanup();
     networkResponseStore.cleanup();
     chatNavigation.stop();

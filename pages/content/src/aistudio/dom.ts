@@ -33,6 +33,9 @@ export const AISTUDIO = {
   /** AI Studio's "Speech to text" button: jslog id, then `mic` icon + waveform canvas; aria-label is English-only. */
   speechToTextJslog: { sel: '282217', usedBy: 'Custom STT (replacing the native mic button)' },
 
+  /** Seasonal decorations drawn over the prompt box. */
+  winterOverlays: { sel: 'ms-frozen-lake-overlay, ms-snow-overlay', usedBy: 'Block winter effects toggle' },
+
   runButtonHost: { sel: 'ms-run-button', usedBy: 'sending, Stop override, generation detection' },
   runButton: { sel: 'ms-run-button button', usedBy: 'sending, generation detection' },
   /** Present inside the Run button only while idle. */
@@ -137,6 +140,8 @@ export const getPromptBoxContainer = (from?: Element): HTMLElement | null =>
 /** True if `el` is inside the prompt box area (container, component host, or its footer). */
 export const isInPromptBox = (el: Element): boolean =>
   Boolean(el.closest(`${AISTUDIO.promptBoxContainer.sel}, ${AISTUDIO.promptBox.sel}, footer`));
+
+export const getWinterOverlays = (): HTMLElement[] => qa(AISTUDIO.winterOverlays.sel);
 
 export const getPromptBoxButtons = (): HTMLButtonElement[] =>
   qa<HTMLButtonElement>(`${AISTUDIO.promptBoxContainer.sel} button, ${AISTUDIO.promptBox.sel} button`);

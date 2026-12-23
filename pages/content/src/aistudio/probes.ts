@@ -21,6 +21,7 @@ import {
   getRunSettingsHost,
   getThemeClass,
   getTurnRole,
+  getWinterOverlays,
   isOnChatPage,
   type RunButtonState,
 } from './dom';
@@ -250,6 +251,22 @@ export function registerProbes(): void {
         detail: 'Inline preference-vote service not hooked (expected after the first message is sent)',
         evidence: `angular-di-hooks status: ${JSON.stringify(status.angularHooks ?? null)}`,
       };
+    },
+  });
+
+  health.register({
+    id: 'winter-overlays',
+    title: 'Winter overlays',
+    assumption: `The ice and snow on the prompt box are drawn inside \`${AISTUDIO.winterOverlays.sel}\`.`,
+    usedBy: 'Block winter effects toggle.',
+    fixIn: `${DOM_FILE}: AISTUDIO.winterOverlays`,
+    check: () => {
+      if (!useUIStore.getState().blockWinterEffectsEnabled) return { status: 'n/a', detail: 'Toggle is off' };
+      const overlays = getWinterOverlays();
+      if (overlays.length === 0) return { status: 'n/a', detail: 'AI Studio shows no winter overlay now' };
+      return overlays.every(el => getComputedStyle(el).display === 'none')
+        ? { status: 'ok', detail: `Hiding ${overlays.length} overlay(s)` }
+        : { status: 'fail', detail: 'An overlay is still displayed' };
     },
   });
 

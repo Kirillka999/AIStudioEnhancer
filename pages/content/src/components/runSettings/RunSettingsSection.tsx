@@ -31,6 +31,8 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
   const setMessageQueuesEnabled = useUIStore(s => s.setMessageQueuesEnabled);
   const blockAbTestsEnabled = useUIStore(s => s.blockAbTestsEnabled);
   const setBlockAbTestsEnabled = useUIStore(s => s.setBlockAbTestsEnabled);
+  const blockWinterEffectsEnabled = useUIStore(s => s.blockWinterEffectsEnabled);
+  const setBlockWinterEffectsEnabled = useUIStore(s => s.setBlockWinterEffectsEnabled);
   const quoteSelectionEnabled = useUIStore(s => s.quoteSelectionEnabled);
   const setQuoteSelectionEnabled = useUIStore(s => s.setQuoteSelectionEnabled);
   const customSttEnabled = useUIStore(s => s.customSttEnabled);
@@ -122,6 +124,19 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
                 checked={blockAbTestsEnabled}
                 ariaLabel="Toggle Block A/B tests"
                 onChange={next => setBlockAbTestsEnabled(next)}
+              />
+            </div>
+          </div>
+
+          <div className="ase-setting-row">
+            <div className="ase-setting-label-wrap">
+              <p className="ase-setting-label">Block winter effects</p>
+            </div>
+            <div className="ase-setting-actions">
+              <SlideSwitch
+                checked={blockWinterEffectsEnabled}
+                ariaLabel="Toggle Block winter effects"
+                onChange={next => setBlockWinterEffectsEnabled(next)}
               />
             </div>
           </div>
