@@ -8,10 +8,8 @@ export interface FunctionCallRendererConfig {
   handleLanguageTags: boolean;
   maxLinesAfterLangTag: number;
   targetSelectors: string[];
-  enableDirectMonitoring: boolean;
   streamingContainerSelectors: string[];
-  function_result_selector?: string[];
-  maxContentPreviewLength: number;
+  functionResultSelector: string;
   debug: boolean;
 }
 

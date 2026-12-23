@@ -353,10 +353,9 @@ const createExpandableBlock = (config: ExpandableConfig, contentArea: HTMLDivEle
  * Main function to render a function result block
  *
  * @param block HTML element containing a function result
- * @param isProcessingRef Reference to processing state
  * @returns Boolean indicating whether rendering was successful
  */
-export const renderFunctionResult = (block: HTMLElement, isProcessingRef: { current: boolean }): boolean => {
+export const renderFunctionResult = (block: HTMLElement): boolean => {
   try {
     // Skip if already processed
     if (processedResultElements.has(block)) {
@@ -445,6 +444,5 @@ export const renderFunctionResult = (block: HTMLElement, isProcessingRef: { curr
     return false;
   } finally {
     // Reset processing state
-    isProcessingRef.current = false;
   }
 };

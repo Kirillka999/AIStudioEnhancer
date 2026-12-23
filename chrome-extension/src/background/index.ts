@@ -1,8 +1,6 @@
 import 'webextension-polyfill';
-import { exampleThemeStorage } from '@extension/storage';
 import {
   runWithBackwardsCompatibility,
-  isMcpServerConnected,
   forceReconnectToMcpServer,
   checkMcpServerConnection,
   onMcpConnectionStatusChange,
@@ -143,7 +141,6 @@ function decrementConnectionCount(): void {
  * Initialize the extension
  * 
  * This function is called once when the extension starts and handles:
- * - Theme initialization
  * - Server URL loading from storage
  * - Initial connection status check and broadcast
  * - Asynchronous server connection attempt if needed
@@ -153,14 +150,6 @@ function decrementConnectionCount(): void {
  */
 async function initializeExtension() {
   logger.debug('Extension initializing...');
-
-  // Initialize theme
-  try {
-    const theme = await exampleThemeStorage.get();
-    logger.debug('Theme initialized:', theme);
-  } catch (error) {
-    logger.warn('Error initializing theme, continuing with defaults:', error);
-  }
 
   // Initialize server configuration from storage
   await initializeServerConfig();
@@ -327,50 +316,6 @@ self.addEventListener('error', event => {
 });
 
 // --- Lifecycle Events ---
-
-chrome.runtime.onInstalled.addListener(async details => {
-  logger.debug('Extension installed or updated:', details.reason);
-
-  const currentVersion = chrome.runtime.getManifest().version;
-  const installDate = new Date().toISOString();
-
-  // Perform initial setup on first install
-  if (details.reason === 'install') {
-    logger.debug('Performing first-time installation setup.');
-
-    await chrome.storage.local.set({ installDate, version: currentVersion });
-  } else if (details.reason === 'update') {
-    const previousVersion = details.previousVersion || 'unknown';
-    logger.debug(`Extension updated from ${previousVersion} to ${currentVersion}`);
-
-    // Store version information
-    await chrome.storage.local.set({
-      version: currentVersion,
-      previousVersion: previousVersion,
-      lastUpdateDate: new Date().toISOString()
-    });
-
-    // Broadcast version update to content scripts
-    setTimeout(() => {
-      chrome.tabs.query({}, (tabs) => {
-        tabs.forEach(tab => {
-          if (tab.id) {
-            chrome.tabs.sendMessage(tab.id, {
-              type: 'app:version-updated',
-              data: {
-                oldVersion: previousVersion,
-                newVersion: currentVersion,
-                timestamp: Date.now()
-              }
-            }).catch(() => {
-              // Ignore errors for tabs that can't receive messages
-            });
-          }
-        });
-      });
-    }, 1000); // Delay to ensure content scripts are ready
-  }
-});
 
 chrome.runtime.onStartup.addListener(() => {
   logger.debug('Browser startup detected.');

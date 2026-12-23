@@ -28,8 +28,6 @@ export class McpClient extends EventEmitter<AllEvents> {
   private isConnectedFlag: boolean = false;
   private connectionPromise: Promise<void> | null = null;
   private inflightToolCalls = 0;
-  /** Why the last health check failed (for telemetry): no reply in time, or the server could not be reached. */
-  lastHealthFailure: 'timeout' | 'unreachable' | null = null;
   private primitivesCache: PrimitivesResponse | null = null;
   private primitivesCacheTime: number = 0;
   private readonly CACHE_TTL = 300000; // 5 minutes
@@ -437,7 +435,6 @@ export class McpClient extends EventEmitter<AllEvents> {
       if (!(await this.activePlugin.isHealthy()) || !this.client) return false;
       // A real round trip: SSE and HTTP transports cannot tell on their own that the server went away.
       await this.client.ping({ timeout: 8000 });
-      this.lastHealthFailure = null;
       return true;
     } catch (error) {
       // The server answered with a JSON-RPC error (older proxies reply "Method not found" to ping): it is alive.
@@ -448,8 +445,6 @@ export class McpClient extends EventEmitter<AllEvents> {
       if (error instanceof McpError && error.code === ErrorCode.RequestTimeout && this.inflightToolCalls > 0) {
         return true;
       }
-      this.lastHealthFailure =
-        error instanceof McpError && error.code === ErrorCode.RequestTimeout ? 'timeout' : 'unreachable';
       logger.warn('[McpClient] Health check failed, dropping the stale connection:', error);
       // Drop the dead client so the next connect() builds a fresh one instead of skipping as "already connected".
       await this.cleanup();
@@ -459,15 +454,6 @@ export class McpClient extends EventEmitter<AllEvents> {
 
   isConnected(): boolean {
     return this.isConnectedFlag && this.activePlugin?.isConnected() === true;
-  }
-
-  /** Name/version the server reported at initialize (the proxy reports its own version). */
-  getServerInfo(): { name?: string; version?: string } | undefined {
-    return this.client?.getServerVersion();
-  }
-
-  get toolCallsInFlight(): number {
-    return this.inflightToolCalls;
   }
 
   getConnectionInfo(): {

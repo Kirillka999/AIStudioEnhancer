@@ -44,7 +44,6 @@ class RunSettingsUiService {
     this.isInitialized = true;
 
     injectRunSettingsStyles();
-    this.removeLegacyUiArtifacts();
     this.ensureModalMounted();
     this.ensureSectionMounted();
     this.startObservers();
@@ -101,20 +100,6 @@ class RunSettingsUiService {
   public closeModal(): void {
     this.activeModal = null;
     this.renderModal();
-  }
-
-  private removeLegacyUiArtifacts(): void {
-    const legacySelectors = [
-      '#mcp-sidebar-host',
-      '#mcp-button-wrapper',
-      '#mcp-popover-container',
-      '#mcp-aistudio-button-styles',
-      '#mcp-popover-styles',
-    ];
-    for (const sel of legacySelectors) {
-      document.querySelectorAll(sel).forEach(el => el.remove());
-    }
-    document.documentElement.classList.remove('push-mode-enabled');
   }
 
   private findRunSettingsTarget(): Element | null {

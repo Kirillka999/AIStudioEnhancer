@@ -11,7 +11,7 @@
  *   node scripts/ff-debug.mjs tree "main" 4
  *   node scripts/ff-debug.mjs query "textarea, button" 20
  *   node scripts/ff-debug.mjs html ".prompt-box-container"
- *   node scripts/ff-debug.mjs shadow "#mcp-sidebar-host" "button"
+ *   node scripts/ff-debug.mjs shadow "#mcp-composer-bar-host" "button"
  *   node scripts/ff-debug.mjs screenshot /tmp/aistudio.png
  */
 import fs from 'node:fs';
@@ -94,7 +94,7 @@ async function main() {
     const result = await postCmd({
       action: 'shadow',
       params: {
-        hostSelector: hostSelector || '#mcp-sidebar-host',
+        hostSelector: hostSelector || '#mcp-composer-bar-host',
         selector: selector || undefined,
         maxDepth: maxDepthArg ? Number(maxDepthArg) : 5,
       },

@@ -1,6 +1,5 @@
 import type React from 'react';
 import { useState } from 'react';
-import { useMCPState } from '../../hooks';
 import { useUIStore } from '../../stores/ui.store';
 import { SlideSwitch } from './SlideSwitch';
 import { DiagnosticsRow } from './DiagnosticsRow';
@@ -21,8 +20,13 @@ function loadCollapsedState(): boolean {
   }
 }
 
-export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({ onOpenMcpModal, onOpenSttModal, onOpenSettingsModal }) => {
-  const { mcpEnabled, setMCPEnabled } = useMCPState();
+export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
+  onOpenMcpModal,
+  onOpenSttModal,
+  onOpenSettingsModal,
+}) => {
+  const mcpEnabled = useUIStore(s => s.mcpEnabled);
+  const setMCPEnabled = useUIStore(s => s.setMCPEnabled);
   const messageQueuesEnabled = useUIStore(s => s.messageQueuesEnabled);
   const setMessageQueuesEnabled = useUIStore(s => s.setMessageQueuesEnabled);
   const blockAbTestsEnabled = useUIStore(s => s.blockAbTestsEnabled);

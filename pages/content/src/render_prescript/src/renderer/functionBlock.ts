@@ -2,7 +2,6 @@ import { CONFIG } from '../core/config';
 import { containsFunctionCalls, extractLanguageTag } from '../parser/index';
 import { addRawXmlToggle, ensureCardStatusBadge, extractFunctionParameters } from './components';
 import { applyThemeClass } from '../utils/themeDetector';
-import { getPreviousExecution, getPreviousExecutionLegacy, generateContentSignature } from '../mcpexecute/storage';
 import {
   extractJSONFunctionInfo,
   extractJSONParameters,
@@ -21,7 +20,6 @@ export interface RenderedFunctionCallMeta {
   functionName: string;
   callId: string;
   params: Record<string, any>;
-  contentSignature: string;
   rawContent: string;
 }
 
@@ -80,12 +78,8 @@ interface ScrollHandler {
 // Performance caches
 const contentParsingCache = new WeakMap<HTMLElement, ContentCache>();
 const elementQueryCache = new WeakMap<HTMLElement, CachedElements>();
-const pendingDOMUpdates = new Map<string, (() => void)[]>();
 const streamingDebouncers = new Map<string, number>();
 const activeTimeouts = new Map<string, number>();
-
-// RAF scheduling
-let rafScheduled = false;
 
 // Common style configurations
 const STREAMING_STYLES = {
@@ -257,24 +251,6 @@ const CacheUtils = {
 
 // Performance utilities
 const PerformanceUtils = {
-  batchDOMOperation: (blockId: string, operation: () => void): void => {
-    if (!pendingDOMUpdates.has(blockId)) {
-      pendingDOMUpdates.set(blockId, []);
-    }
-    pendingDOMUpdates.get(blockId)!.push(operation);
-
-    if (!rafScheduled) {
-      rafScheduled = true;
-      requestAnimationFrame(() => {
-        pendingDOMUpdates.forEach(operations => {
-          operations.forEach(op => op());
-        });
-        pendingDOMUpdates.clear();
-        rafScheduled = false;
-      });
-    }
-  },
-
   batchStreamingUpdate: (paramId: string, operation: () => void): void => {
     const existing = streamingDebouncers.get(paramId);
     if (existing) {
@@ -412,34 +388,6 @@ const ScrollUtils = {
   },
 };
 
-// Monaco editor CSP-compatible configuration
-const configureMonacoEditorForCSP = (): void => {
-  if (typeof window !== 'undefined' && (window as any).monaco) {
-    try {
-      (window as any).monaco.editor.onDidCreateEditor((editor: any) => {
-        editor.updateOptions({
-          wordBasedSuggestions: false,
-          snippetSuggestions: false,
-          suggestOnTriggerCharacters: false,
-          semanticHighlighting: { enabled: false },
-          codeLens: false,
-          formatOnType: false,
-          folding: false,
-        });
-      });
-
-      (window as any).MonacoEnvironment = {
-        getWorkerUrl: () =>
-          'data:text/javascript;charset=utf-8,logger.debug("Monaco worker disabled for CSP compatibility");',
-      };
-
-      logger.debug('Monaco editor configured for CSP compatibility');
-    } catch (e) {
-      logger.error('Failed to configure Monaco editor for CSP:', e);
-    }
-  }
-};
-
 // Inject enhanced streaming styles for better UX
 const injectStreamingStyles = (() => {
   let injected = false;
@@ -532,92 +480,6 @@ const injectStreamingStyles = (() => {
 // State management for rendered elements
 export const processedElements = new WeakSet<HTMLElement>();
 export const renderedFunctionBlocks = new Map<string, HTMLDivElement>();
-
-// Centralized execution tracking system to prevent race conditions and duplicate executions
-interface ExecutionTracker {
-  attempts: Map<string, number>;
-  executed: Set<string>;
-  executedFunctions: Set<string>;
-  isFunctionExecuted(callId: string, contentSignature: string, functionName?: string): boolean;
-  markFunctionExecuted(callId: string, contentSignature: string, functionName?: string): void;
-  isBlockExecuted(blockId: string): boolean;
-  markBlockExecuted(blockId: string): void;
-  getAttempts(blockId: string): number;
-  incrementAttempts(blockId: string): number;
-  cleanupBlock(blockId: string): void;
-}
-
-// Implementation of the execution tracker
-export const executionTracker: ExecutionTracker = {
-  attempts: new Map<string, number>(),
-  executed: new Set<string>(),
-  executedFunctions: new Set<string>(),
-
-  isFunctionExecuted(callId: string, contentSignature: string, functionName?: string): boolean {
-    logger.debug(
-      `isFunctionExecuted called with: callId='${callId}', signature='${contentSignature}', funcName='${functionName || 'undefined'}'`,
-    );
-
-    let effectiveFunctionName = functionName;
-
-    if (typeof effectiveFunctionName === 'undefined' || effectiveFunctionName === null) {
-      let functionNameFromMemory = '';
-      for (const key of this.executedFunctions) {
-        const parts = key.split(':');
-        if (parts.length === 3 && parts[1] === callId && parts[2] === contentSignature) {
-          functionNameFromMemory = parts[0];
-          break;
-        }
-      }
-      if (functionNameFromMemory) {
-        effectiveFunctionName = functionNameFromMemory;
-        logger.debug(`Found functionName='${effectiveFunctionName}' from executedFunctions set`);
-      }
-    }
-
-    if (typeof effectiveFunctionName === 'string') {
-      const key = `${effectiveFunctionName}:${callId}:${contentSignature}`;
-      const inMemory = this.executedFunctions.has(key);
-      const inStorage = getPreviousExecution(effectiveFunctionName, callId, contentSignature) !== null;
-      logger.debug(`isFunctionExecuted (Standard Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`);
-      return inMemory || inStorage;
-    } else {
-      const key = `${callId}:${contentSignature}`;
-      const inMemory = this.executedFunctions.has(key) || this.executedFunctions.has(`:${callId}:${contentSignature}`);
-      const inStorage = getPreviousExecutionLegacy(callId, contentSignature) !== null;
-      logger.debug(`isFunctionExecuted (Legacy Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`);
-      return inMemory || inStorage;
-    }
-  },
-
-  markFunctionExecuted(callId: string, contentSignature: string, functionName?: string): void {
-    const key = functionName ? `${functionName}:${callId}:${contentSignature}` : `${callId}:${contentSignature}`;
-    this.executedFunctions.add(key);
-  },
-
-  isBlockExecuted(blockId: string): boolean {
-    return this.executed.has(blockId) === true;
-  },
-
-  markBlockExecuted(blockId: string): void {
-    this.executed.add(blockId);
-  },
-
-  getAttempts(blockId: string): number {
-    return this.attempts.get(blockId) || 0;
-  },
-
-  incrementAttempts(blockId: string): number {
-    const current = this.getAttempts(blockId);
-    const newValue = current + 1;
-    this.attempts.set(blockId, newValue);
-    return newValue;
-  },
-
-  cleanupBlock(blockId: string): void {
-    this.attempts.delete(blockId);
-  },
-};
 
 // Auto expand/collapse utilities
 const AutoExpandUtils = {
@@ -1037,11 +899,6 @@ const ParamElementUtils = {
   },
 };
 
-// Configure Monaco once before rendering any blocks
-if (typeof window !== 'undefined') {
-  configureMonacoEditorForCSP();
-}
-
 /**
  * Render ONE function-call card for a jsonl segment. Used only for multi-call
  * blocks (a message with >1 function-call group). It mirrors the single-card
@@ -1211,11 +1068,6 @@ const renderCard = (
     }
   }
 
-  let contentSignature: string | null = null;
-  if (isComplete && completeParameters) {
-    contentSignature = generateContentSignature(functionName, completeParameters);
-  }
-
   if (isNewRender) {
     if (block.parentNode) {
       // insertBefore(card, block) in segment order stacks card0..cardN above the hidden pre.
@@ -1246,16 +1098,12 @@ const renderCard = (
     }
 
     if (!completeParameters) completeParameters = extractJSONParameters(rawContent);
-    if (!contentSignature && completeParameters) {
-      contentSignature = generateContentSignature(functionName, completeParameters);
-    }
     blockDiv.dataset.mcpFunctionName = functionName;
     blockDiv.dataset.mcpCallId = callId;
     blockDiv._mcpCallMeta = {
       functionName,
       callId,
       params: completeParameters || {},
-      contentSignature: contentSignature || `${functionName}:${callId}`,
       rawContent,
     };
     ensureCardStatusBadge(buttonContainer!);
@@ -1572,11 +1420,6 @@ export const renderFunctionCall = (block: HTMLPreElement): boolean => {
     }
   }
 
-  let contentSignature: string | null = null;
-  if (functionInfo.isComplete && completeParameters) {
-    contentSignature = generateContentSignature(functionName, completeParameters);
-  }
-
   // Replace original element on new render
   if (isNewRender) {
     if (block.parentNode) {
@@ -1616,16 +1459,12 @@ export const renderFunctionCall = (block: HTMLPreElement): boolean => {
         completeParameters = extractFunctionParameters(rawContent);
       }
     }
-    if (!contentSignature && completeParameters) {
-      contentSignature = generateContentSignature(functionName, completeParameters);
-    }
     blockDiv.dataset.mcpFunctionName = functionName;
     blockDiv.dataset.mcpCallId = callId;
     blockDiv._mcpCallMeta = {
       functionName,
       callId,
       params: completeParameters || {},
-      contentSignature: contentSignature || `${functionName}:${callId}`,
       rawContent,
     };
     ensureCardStatusBadge(buttonContainer!);
@@ -1729,42 +1568,3 @@ export const createOrUpdateParamElement = (
     }
   }
 };
-
-// Performance: Cleanup functions for memory management
-export const performanceCleanup = {
-  clearAllCaches: (): void => {
-    renderedFunctionBlocks.clear();
-    pendingDOMUpdates.clear();
-    activeTimeouts.forEach(timeoutId => clearTimeout(timeoutId));
-    activeTimeouts.clear();
-  },
-
-  clearBlockCache: (blockId: string): void => {
-    renderedFunctionBlocks.delete(blockId);
-    pendingDOMUpdates.delete(blockId);
-
-    const timeoutKeysToClean = Array.from(activeTimeouts.keys()).filter(key => key.includes(blockId));
-    timeoutKeysToClean.forEach(key => {
-      const timeoutId = activeTimeouts.get(key);
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-        activeTimeouts.delete(key);
-      }
-    });
-  },
-
-  getCacheStats: () => ({
-    contentParsingCacheSize: 'WeakMap (size not available - auto-managed)',
-    elementQueryCacheSize: 'WeakMap (size not available - auto-managed)',
-    renderedFunctionBlocksSize: renderedFunctionBlocks.size,
-    pendingDOMUpdatesSize: pendingDOMUpdates.size,
-    activeTimeoutsSize: activeTimeouts.size,
-  }),
-};
-
-// Cleanup on page unload to prevent memory leaks
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', () => {
-    performanceCleanup.clearAllCaches();
-  });
-}

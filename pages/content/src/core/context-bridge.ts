@@ -10,7 +10,6 @@
  * and automatic message validation.
  */
 
-import { eventBus } from '../events/event-bus';
 import { createLogger } from '@extension/shared/lib/logger';
 
 // Legacy compatibility interface
@@ -67,22 +66,11 @@ class ContextBridge {
       // Set up Chrome runtime message listener
       chrome.runtime.onMessage.addListener(this.handleChromeMessage.bind(this));
 
-      // Listen for tab updates and connection changes (only in background context)
-      if (chrome.tabs && chrome.tabs.onUpdated) {
-        chrome.tabs.onUpdated.addListener(this.handleTabUpdated.bind(this));
-      }
-
-      // Set up event bus integration
-      this.setupEventBusIntegration();
-
       // Start periodic health checks
       this.startHealthCheck();
 
       this.initialized = true;
       logger.debug('[ContextBridge] Initialized successfully');
-
-      // Emit initialization event
-      eventBus.emit('context:bridge-initialized', { timestamp: Date.now() });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       logger.error('[ContextBridge] Initialization failed:', errorMessage);
@@ -126,12 +114,6 @@ class ContextBridge {
       logger.error('[ContextBridge] Extension context validation failed:', error);
       this.isExtensionContextValid = false;
 
-      // Emit event to notify other components
-      eventBus.emit('context:bridge-invalidated', {
-        timestamp: Date.now(),
-        error: error instanceof Error ? error.message : String(error),
-      });
-
       return false;
     }
   }
@@ -160,16 +142,11 @@ class ContextBridge {
         if (!this.isExtensionContextValid) {
           this.isExtensionContextValid = true;
           logger.debug('[ContextBridge] Extension context restored');
-          eventBus.emit('context:bridge-restored', { timestamp: now });
         }
       } catch (error) {
         if (this.isExtensionContextValid) {
           this.isExtensionContextValid = false;
           logger.error('[ContextBridge] Extension context invalidated:', error);
-          eventBus.emit('context:bridge-invalidated', {
-            timestamp: now,
-            error: error instanceof Error ? error.message : String(error),
-          });
         }
       }
     };
@@ -234,12 +211,6 @@ class ContextBridge {
         logger.debug('[ContextBridge] Processed ContextMessage:', contextMessage);
       }
 
-      // Emit to local event bus
-      eventBus.emit('context:message-received', {
-        message: contextMessage,
-        sender,
-      });
-
       // Forward to registered listeners
       const listeners = this.messageListeners.get(contextMessage.type);
       if (listeners && listeners.length > 0) {
@@ -267,19 +238,6 @@ class ContextBridge {
   }
 
   /**
-   * Handle tab updates
-   */
-  private handleTabUpdated(tabId: number, changeInfo: chrome.tabs.OnUpdatedInfo, tab: chrome.tabs.Tab): void {
-    if (changeInfo.status === 'complete' && tab.url) {
-      eventBus.emit('context:tab-updated', {
-        tabId,
-        url: tab.url,
-        changeInfo,
-      });
-    }
-  }
-
-  /**
    * Infer origin from sender information
    */
   private inferOrigin(sender: chrome.runtime.MessageSender): ContextMessage['origin'] {
@@ -287,24 +245,6 @@ class ContextBridge {
     if (sender.url?.includes('popup.html')) return 'popup';
     if (sender.url?.includes('options.html')) return 'options';
     return 'background';
-  }
-
-  /**
-   * Set up integration with event bus
-   */
-  private setupEventBusIntegration(): void {
-    // Listen for events that should be forwarded to other contexts
-    eventBus.on('context:broadcast', ({ event, data, excludeOrigin }) => {
-      this.broadcast(event, data, excludeOrigin as ContextMessage['origin']);
-    });
-
-    eventBus.on('connection:status-changed', data => {
-      this.broadcast('connection:status-changed', data);
-    });
-
-    eventBus.on('tool:execution-completed', data => {
-      this.broadcast('tool:execution-completed', data);
-    });
   }
 
   /**
@@ -457,10 +397,6 @@ class ContextBridge {
         // Check if this is an extension context invalidation
         if (error instanceof Error && error.message.includes('Extension context invalidated')) {
           this.isExtensionContextValid = false;
-          eventBus.emit('context:bridge-invalidated', {
-            timestamp: Date.now(),
-            error: error.message,
-          });
         }
 
         if (this.config.enableLogging) {
@@ -483,58 +419,6 @@ class ContextBridge {
       message.includes('invalid arguments') ||
       message.includes('permission denied')
     );
-  }
-
-  /**
-   * Broadcast a message to all contexts
-   */
-  broadcast(type: string, payload?: any, excludeOrigin?: ContextMessage['origin']): void {
-    // Check if extension context is valid before attempting to broadcast
-    if (!this.isExtensionContextValid) {
-      if (this.config.enableLogging) {
-        logger.warn('[ContextBridge] Cannot broadcast - extension context is invalid');
-      }
-      return;
-    }
-
-    const message: ContextMessage = {
-      type,
-      payload,
-      origin: 'content',
-      timestamp: Date.now(),
-    };
-
-    if (this.config.enableLogging) {
-      logger.debug('[ContextBridge] Broadcasting message:', message);
-    }
-
-    try {
-      // Validate context before sending
-      if (!chrome.runtime || !chrome.runtime.sendMessage) {
-        throw new Error('Chrome runtime not available');
-      }
-
-      chrome.runtime.sendMessage({
-        ...message,
-        broadcast: true,
-        excludeOrigin,
-      });
-    } catch (error) {
-      logger.error('[ContextBridge] Error broadcasting message:', error);
-
-      // Check if this is an extension context invalidation
-      if (
-        error instanceof Error &&
-        (error.message.includes('Extension context invalidated') ||
-          error.message.includes('Chrome runtime not available'))
-      ) {
-        this.isExtensionContextValid = false;
-        eventBus.emit('context:bridge-invalidated', {
-          timestamp: Date.now(),
-          error: error.message,
-        });
-      }
-    }
   }
 
   /**
@@ -562,40 +446,10 @@ class ContextBridge {
   }
 
   /**
-   * Sync store state across contexts
-   */
-  syncStore(storeName: string, state: any): void {
-    this.broadcast('store:sync', { storeName, state });
-  }
-
-  /**
-   * Request store state from other contexts
-   */
-  async requestStoreState(storeName: string, fromOrigin: ContextMessage['origin'] = 'background'): Promise<any> {
-    return this.sendMessage(fromOrigin, 'store:request', { storeName });
-  }
-
-  /**
    * Generate unique message ID
    */
   private generateMessageId(): string {
     return `msg_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
-  }
-
-  /**
-   * Get connection status with other contexts
-   */
-  async getConnectionStatus(): Promise<{ [key: string]: boolean }> {
-    const statuses: { [key: string]: boolean } = {};
-
-    try {
-      const backgrounds = await this.sendMessage('background', 'ping', {}, { timeout: 2000 });
-      statuses.background = !!backgrounds;
-    } catch {
-      statuses.background = false;
-    }
-
-    return statuses;
   }
 
   /**

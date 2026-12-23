@@ -6,199 +6,19 @@ import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('FunctionResultObserver');
 
-const isProcessing = false;
 let functionResultObserver: MutationObserver | null = null;
 
-/**
- * Process all function results in the document
- * @returns Number of processed function results
- */
-export const processFunctionResults = (): number => {
-  if (!CONFIG.function_result_selector || CONFIG.function_result_selector.length === 0) {
-    return 0;
+/** Render every tool result on the page that is not rendered yet. */
+export const processFunctionResults = (): void => {
+  for (const element of document.querySelectorAll<HTMLElement>(CONFIG.functionResultSelector)) {
+    if (!processedResultElements.has(element)) renderFunctionResult(element);
   }
-
-  return checkForUnprocessedFunctionResults();
-};
-
-/**
- * Check for unprocessed function results in the document
- * @returns Number of processed function results
- */
-export const checkForUnprocessedFunctionResults = (): number => {
-  if (!CONFIG.function_result_selector || CONFIG.function_result_selector.length === 0) {
-    return 0;
-  }
-
-  const targetElements = getTargetElements();
-  let processedCount = 0;
-
-  // Process each target element
-  for (const element of targetElements) {
-    if (!processedResultElements.has(element)) {
-      const isProcessingRef = { current: isProcessing };
-      const success = renderFunctionResult(element, isProcessingRef);
-      if (success) {
-        processedCount++;
-      }
-    }
-  }
-
-  if (CONFIG.debug && processedCount > 0) {
-    logger.debug(`Processed ${processedCount} function results`);
-  }
-
-  return processedCount;
-};
-
-/**
- * Get all elements in the document that might contain function results
- * @returns Array of HTML elements
- */
-const getTargetElements = (): HTMLElement[] => {
-  if (!CONFIG.function_result_selector || CONFIG.function_result_selector.length === 0) {
-    return [];
-  }
-
-  const elements: HTMLElement[] = [];
-
-  // Get all elements matching the function result selectors
-  for (const selector of CONFIG.function_result_selector) {
-    try {
-      // Handle standard CSS selector
-      const matches = document.querySelectorAll(selector);
-      for (const match of matches) {
-        if (match instanceof HTMLElement) {
-          elements.push(match);
-        }
-      }
-
-      // If the selector contains multiple classes, also try to find elements by individual classes
-      if (selector.includes('.') && selector.includes(' ')) {
-        // This might be a complex selector with multiple classes
-        handleComplexSelector(selector, elements);
-      } else if (selector.startsWith('div.') && selector.split('.').length > 2) {
-        // This is a div with multiple classes like 'div.class1.class2.class3'
-        handleMultiClassSelector(selector, elements);
-      }
-    } catch (e) {
-      logger.error(`Invalid selector: ${selector}`, e);
-      // Try alternative approach for complex selectors
-      if (selector.includes('.')) {
-        handleFallbackSelector(selector, elements);
-      }
-    }
-  }
-
-  return elements;
-};
-
-/**
- * Handle a complex selector with multiple parts
- * @param selector The complex CSS selector
- * @param elements Array to add found elements to
- */
-const handleComplexSelector = (selector: string, elements: HTMLElement[]): void => {
-  // Split by spaces to get individual parts
-  const parts = selector.split(' ');
-
-  // Start with all elements matching the first part
-  let currentMatches: Element[] = Array.from(document.querySelectorAll(parts[0]));
-
-  // For each subsequent part, filter the matches
-  for (let i = 1; i < parts.length; i++) {
-    const nextPart = parts[i];
-    const nextMatches: Element[] = [];
-
-    for (const match of currentMatches) {
-      // Find children matching the next part
-      const children = match.querySelectorAll(nextPart);
-      children.forEach(child => nextMatches.push(child));
-    }
-
-    currentMatches = nextMatches;
-  }
-
-  // Add the final matches to the elements array
-  for (const match of currentMatches) {
-    if (match instanceof HTMLElement && !elements.includes(match)) {
-      elements.push(match);
-    }
-  }
-};
-
-/**
- * Handle a selector with multiple classes on a single element
- * @param selector The multi-class selector (e.g., 'div.class1.class2.class3')
- * @param elements Array to add found elements to
- */
-const handleMultiClassSelector = (selector: string, elements: HTMLElement[]): void => {
-  // Parse the selector to get element type and classes
-  const [elementType, ...classNames] = selector.split('.');
-
-  // Find all elements of the specified type
-  const allElements = document.querySelectorAll(elementType);
-
-  // Filter elements that have all the specified classes
-  for (const element of allElements) {
-    if (classNames.every(className => element.classList.contains(className))) {
-      if (element instanceof HTMLElement && !elements.includes(element)) {
-        elements.push(element);
-      }
-    }
-  }
-};
-
-/**
- * Fallback method for handling selectors that might be causing errors
- * @param selector The problematic selector
- * @param elements Array to add found elements to
- */
-const handleFallbackSelector = (selector: string, elements: HTMLElement[]): void => {
-  if (CONFIG.debug) {
-    logger.debug(`Using fallback method for selector: ${selector}`);
-  }
-
-  // Try to extract the element type and classes
-  const match = selector.match(/^([a-z]+)\.(.*)/i);
-  if (!match) return;
-
-  const [, elementType, classesStr] = match;
-  const classes = classesStr.split('.');
-
-  // Find all elements of the specified type
-  const allElements = document.querySelectorAll(elementType);
-
-  // Check each element for the required classes
-  for (const element of allElements) {
-    // For complex selectors, we'll be more lenient and match if ANY of the classes match
-    const hasAnyClass = classes.some(cls => element.classList.contains(cls));
-
-    if (hasAnyClass && element instanceof HTMLElement && !elements.includes(element)) {
-      elements.push(element);
-    }
-  }
-};
-
-/**
- * Handle DOM changes by checking for new function results
- */
-// Runs inside the MutationObserver callback (before paint) so raw text is never shown.
-const handleDomChanges = (): void => {
-  processFunctionResults();
 };
 
 /**
  * Start direct monitoring of content for function results
  */
 export const startFunctionResultMonitoring = (): void => {
-  if (!CONFIG.function_result_selector || CONFIG.function_result_selector.length === 0) {
-    if (CONFIG.debug) {
-      logger.debug('Function result monitoring disabled: no selectors configured');
-    }
-    return;
-  }
-
   if (functionResultObserver) {
     stopFunctionResultMonitoring();
   }
@@ -232,7 +52,7 @@ export const startFunctionResultMonitoring = (): void => {
             };
             const text = element.textContent || '';
             if (
-              CONFIG.function_result_selector?.some(matchesOrContains) ||
+              matchesOrContains(CONFIG.functionResultSelector) ||
               text.includes('<function_result') ||
               text.includes('</function_result>')
             ) {
@@ -266,7 +86,8 @@ export const startFunctionResultMonitoring = (): void => {
       if (potentialFunctionResult && CONFIG.debug) {
         logger.debug('Potential function result detected, processing DOM changes');
       }
-      handleDomChanges();
+      // Runs before the next paint, so the raw text is never shown.
+      processFunctionResults();
     }
   });
 
@@ -285,7 +106,7 @@ export const startFunctionResultMonitoring = (): void => {
 /**
  * Stop direct monitoring of content for function results
  */
-export const stopFunctionResultMonitoring = (): void => {
+const stopFunctionResultMonitoring = (): void => {
   if (functionResultObserver) {
     functionResultObserver.disconnect();
     functionResultObserver = null;
@@ -294,18 +115,4 @@ export const stopFunctionResultMonitoring = (): void => {
       logger.debug('Function result monitoring stopped');
     }
   }
-};
-
-/**
- * Initialize the observer for function results
- */
-export const initializeFunctionResultObserver = (): void => {
-  if (!CONFIG.function_result_selector || CONFIG.function_result_selector.length === 0) {
-    if (CONFIG.debug) {
-      logger.debug('Function result observer not initialized: no selectors configured');
-    }
-    return;
-  }
-
-  startFunctionResultMonitoring();
 };

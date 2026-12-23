@@ -108,15 +108,6 @@ function setupGlobalClientEventListeners(client: McpClient): void {
 }
 
 /**
- * Create a new MCP client instance
- */
-export async function createMcpClient(config?: Partial<import('./types/config.js').ClientConfig>): Promise<McpClient> {
-  const client = new McpClient(config);
-  await client.initialize();
-  return client;
-}
-
-/**
  * Auto-detect transport type from URI
  */
 function detectTransportType(uri: string): import('./types/plugin.js').TransportType {
@@ -136,27 +127,6 @@ function detectTransportType(uri: string): import('./types/plugin.js').Transport
 // =============================================================================
 // BACKWARD COMPATIBILITY API
 // =============================================================================
-
-export function isMcpServerConnected(): boolean {
-  if (!globalClient) return false;
-  return globalClient.isConnected();
-}
-
-/** For telemetry: server name/version, calls in flight, and why the last health check failed. */
-export function getMcpDiagnostics(): {
-  serverName?: string;
-  serverVersion?: string;
-  inFlight: number;
-  lastHealthFailure: 'timeout' | 'unreachable' | null;
-} {
-  const info = globalClient?.getServerInfo();
-  return {
-    serverName: info?.name,
-    serverVersion: info?.version,
-    inFlight: globalClient?.toolCallsInFlight ?? 0,
-    lastHealthFailure: globalClient?.lastHealthFailure ?? null,
-  };
-}
 
 export async function checkMcpServerConnection(): Promise<boolean> {
   try {
@@ -237,54 +207,6 @@ export async function runWithBackwardsCompatibility(uri: string, transportType?:
   
   const response = await client.getPrimitives();
   logger.debug(`Connected, found ${response.tools.length} tools, ${response.resources.length} resources, ${response.prompts.length} prompts`);
-}
-
-export function abortMcpConnection(): void {
-  if (globalClient) {
-    globalClient.disconnect().catch(error => {
-      logger.error('[Backward Compatibility] abortMcpConnection failed:', error);
-    });
-  }
-}
-
-// Legacy aliases
-export const callToolWithSSE = callToolWithBackwardsCompatibility;
-export const getPrimitivesWithSSE = getPrimitivesWithBackwardsCompatibility;
-export const runWithSSE = runWithBackwardsCompatibility;
-
-// WebSocket-specific functions
-export async function connectWithWebSocket(uri: string, config?: Partial<import('./types/config.js').ClientConfig>): Promise<McpClient> {
-  const client = new McpClient(config);
-  await client.initialize();
-  await client.connect({ uri, type: 'websocket' });
-  return client;
-}
-
-export async function callToolWithWebSocket(
-  uri: string,
-  toolName: string,
-  args: { [key: string]: unknown }
-): Promise<any> {
-  const client = await getGlobalClient();
-  await client.connect({ uri, type: 'websocket' });
-  return await client.callTool(toolName, args);
-}
-
-export async function getPrimitivesWithWebSocket(
-  uri: string,
-  forceRefresh: boolean = false
-): Promise<any[]> {
-  const client = await getGlobalClient();
-  await client.connect({ uri, type: 'websocket' });
-  
-  const response = await client.getPrimitives(forceRefresh);
-  
-  const primitives: any[] = [];
-  response.tools.forEach(tool => primitives.push({ type: 'tool', value: tool }));
-  response.resources.forEach(resource => primitives.push({ type: 'resource', value: resource }));
-  response.prompts.forEach(prompt => primitives.push({ type: 'prompt', value: prompt }));
-  
-  return primitives;
 }
 
 // Utility function for normalizing tools

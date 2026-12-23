@@ -524,7 +524,6 @@ export class ToolTurnOrchestrator {
         functionName: nc.functionName,
         callId: nc.callId,
         params: nc.params,
-        contentSignature: `${nc.functionName}:${nc.callId}`,
         rawContent: nc.rawSegment,
       },
       domIndex: idx,

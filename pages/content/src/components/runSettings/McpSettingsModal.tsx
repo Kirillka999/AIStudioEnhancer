@@ -1,6 +1,8 @@
 import type React from 'react';
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useConnectionStatus, useServerConfig, useAvailableTools, useToolEnablement, useMCPState } from '../../hooks';
+import { useConnectionStore } from '../../stores/connection.store';
+import { useToolStore } from '../../stores/tool.store';
+import { useUIStore } from '../../stores/ui.store';
 import { mcpClient } from '../../core/mcp-client';
 import { META_TOOLS } from '../../core/metaTools';
 import type { ConnectionType, Tool } from '../../types/stores';
@@ -34,10 +36,10 @@ function formatSchema(tool: Tool): string {
 }
 
 export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClose }) => {
-  const { status, isConnected, isReconnecting, error: connectionError } = useConnectionStatus();
-  const { config: serverConfig } = useServerConfig();
-  const { tools: availableTools } = useAvailableTools();
+  const { status, isReconnecting, error: connectionError, serverConfig } = useConnectionStore();
+  const isConnected = status === 'connected';
   const {
+    availableTools,
     enabledTools,
     enableTool,
     disableTool,
@@ -45,8 +47,9 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
     disableAllTools,
     isToolEnabled,
     loadToolEnablementState,
-  } = useToolEnablement();
-  const { mcpEnabled, setMCPEnabled } = useMCPState();
+  } = useToolStore();
+  const mcpEnabled = useUIStore(s => s.mcpEnabled);
+  const setMCPEnabled = useUIStore(s => s.setMCPEnabled);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedServers, setExpandedServers] = useState<Set<string> | null>(null);

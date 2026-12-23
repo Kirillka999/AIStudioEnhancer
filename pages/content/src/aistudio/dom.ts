@@ -28,7 +28,6 @@ export const AISTUDIO = {
 
   promptBox: { sel: 'ms-prompt-box', usedBy: 'composer, quote button, STT' },
   promptBoxContainer: { sel: '.prompt-box-container', usedBy: 'composer mounting, STT, attachments' },
-  promptBoxTextRow: { sel: '.prompt-box-container .textarea-row .text-wrapper', usedBy: 'composer mounting' },
   nativePromptTextarea: { sel: 'textarea[formcontrolname="promptText"]', usedBy: 'sending every message' },
   promptMediaCard: { sel: 'ms-prompt-box ms-prompt-media', usedBy: 'attachment chips in the queue' },
   /** AI Studio's "Speech to text" button: jslog id, then `mic` icon + waveform canvas; aria-label is English-only. */
@@ -134,8 +133,6 @@ export const getNativePromptTextarea = (excludeSelector?: string): HTMLTextAreaE
 
 export const getPromptBoxContainer = (from?: Element): HTMLElement | null =>
   from ? from.closest<HTMLElement>(AISTUDIO.promptBoxContainer.sel) : q(AISTUDIO.promptBoxContainer.sel);
-
-export const getPromptBoxTextRow = (): HTMLElement | null => q(AISTUDIO.promptBoxTextRow.sel);
 
 /** True if `el` is inside the prompt box area (container, component host, or its footer). */
 export const isInPromptBox = (el: Element): boolean =>

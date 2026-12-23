@@ -1,6 +1,6 @@
 /**
  * Dev-only DOM & state inspector for Google AI Studio content script.
- * Only loaded in development builds (import.meta.env.DEV).
+ * Only loaded in development builds (MODE === 'development').
  */
 import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
@@ -226,7 +226,7 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
     }
 
     case 'shadow': {
-      const hostSelector = String(params.hostSelector || '#mcp-sidebar-host');
+      const hostSelector = String(params.hostSelector || '#mcp-composer-bar-host');
       const host = document.querySelector(hostSelector);
       if (!host) throw new Error(`No shadow host matched: ${hostSelector}`);
       if (!host.shadowRoot) throw new Error(`Element ${hostSelector} has no open shadowRoot`);
@@ -272,7 +272,6 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           customSttEnabled: ui.customSttEnabled,
           customSttConfigured: Boolean(ui.customSttServerUrl.trim()),
           customSttStatus: customSttService.getStatus(),
-          sidebar: ui.sidebar,
           preferences: ui.preferences,
         },
         injectedHosts: {
@@ -280,13 +279,7 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           settingsModalOpen: Boolean(document.querySelector('#aistudio-enhancer-modal-root .ase-modal-backdrop')),
           composerBarHost: Boolean(document.getElementById('mcp-composer-bar-host')),
           userComposer: Boolean(composerBridge.getUserTextarea()),
-          legacySidebarHost: Boolean(document.querySelector('#mcp-sidebar-host, [id*="mcp-sidebar"]')),
-          legacyMcpPopover: Boolean(
-            document.querySelector('.mcp-popover-container, #mcp-popover-container, #mcp-button-wrapper'),
-          ),
           functionBlocks: document.querySelectorAll('.function-block').length,
-          executeButtons: document.querySelectorAll('.execute-button').length,
-          insertResultButtons: document.querySelectorAll('.insert-result-button').length,
         },
         composer: {
           userDraft: composerBridge.getUserTextarea()?.value ?? '',

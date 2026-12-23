@@ -7,21 +7,13 @@ let functionCallObserver: MutationObserver | null = null;
 
 const logger = createLogger('MutationObserver');
 
-/**
- * Process all function calls in the document
- */
-export const processFunctionCalls = (): number => {
-  const processedCount = checkForUnprocessedFunctionCalls();
-  return processedCount;
-};
-
 // element -> textContent at which renderFunctionCall last declined it (not a tool call).
 const nonToolText = new WeakMap<Element, string>();
 
 /**
- * Check for unprocessed function calls in the document
+ * Render every tool call in the document that has no card yet
  */
-export const checkForUnprocessedFunctionCalls = (): number => {
+export const processFunctionCalls = (): number => {
   let processedCount = 0;
   releaseRemovedBlocks();
 
@@ -79,8 +71,6 @@ const hasCallPattern = (text: string, allowArray = false): boolean =>
  * Start direct monitoring of content for function calls
  */
 export const startDirectMonitoring = (): void => {
-  if (!CONFIG.enableDirectMonitoring) return;
-
   stopDirectMonitoring();
 
   // Process any existing function calls
@@ -143,7 +133,7 @@ export const startDirectMonitoring = (): void => {
       // MutationObserver callbacks run before the next paint: rendering here (not after a
       // debounce) swaps raw call text for the card before it is ever painted. Already-rendered
       // blocks are skipped above, so this only scans until a new block gets its card.
-      checkForUnprocessedFunctionCalls();
+      processFunctionCalls();
     }
   });
 
@@ -160,7 +150,7 @@ export const startDirectMonitoring = (): void => {
 /**
  * Stop direct monitoring of content for function calls
  */
-export const stopDirectMonitoring = (): void => {
+const stopDirectMonitoring = (): void => {
   // Disconnect the main mutation observer
   if (functionCallObserver) {
     functionCallObserver.disconnect();
@@ -168,13 +158,4 @@ export const stopDirectMonitoring = (): void => {
   }
 
   if (CONFIG.debug) logger.debug('Direct monitoring stopped for function calls');
-};
-
-/**
- * Initialize the observer for function calls
- */
-export const initializeObserver = (): void => {
-  if (CONFIG.enableDirectMonitoring) {
-    startDirectMonitoring();
-  }
 };
