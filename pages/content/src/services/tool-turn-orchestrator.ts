@@ -33,6 +33,7 @@ import {
 } from './network-response-store';
 import { mergeToolCalls } from './merge-tool-calls';
 import {
+  findRerunButton,
   getChatTurns,
   getEnclosingTurn,
   getLatestNonThoughtTurn,
@@ -40,6 +41,7 @@ import {
   isInThoughtTurn,
   isInUserTurn,
   isTurnContentMounted,
+  revealRerunButton,
 } from '../aistudio/dom';
 import { chatNavigation } from '../aistudio/navigation';
 import { health } from '../aistudio/health';
@@ -80,6 +82,7 @@ const didNotReachServer = (error: string): boolean =>
  * re-run as soon as the connection is back (the background script reconnects every ~15s); undelivered
  * results are re-sent periodically. The issue row stays visible meanwhile so the user can see why.
  */
+const AUTO_RETRY_TICK_MS = 250;
 const AUTO_RETRY_CHECK_MS = 3000;
 const AUTO_RESEND_MS = 20000;
 /** Re-run cadence while the server claims to be connected but calls still cannot reach it. */
@@ -339,7 +342,10 @@ export class ToolTurnOrchestrator {
 
   /** The tap reports every request, so a reply too quick for the button to be seen changing is not missed. */
   private handleRequestChange(): void {
-    if (this.isReplyInFlight()) this.markReplyStarted();
+    if (this.isReplyInFlight()) {
+      composerBridge.clearTurnIssue(); // superseded, e.g. by a rerun
+      this.markReplyStarted();
+    }
     this.checkGenerationState();
   }
 
@@ -544,6 +550,15 @@ export class ToolTurnOrchestrator {
         await this.finishWithoutTools();
         return;
       }
+      if (
+        useUIStore.getState().retryInternalErrorsEnabled &&
+        networkResponseStore.peekCapturedSince(this.lastPromptSubmittedAt)?.isInternalError
+      ) {
+        // Not marked as processed: the rerun writes its reply into the same turn.
+        networkResponseStore.takeCapturedSince(this.lastPromptSubmittedAt);
+        this.retryInternalError();
+        return;
+      }
       if (!lastTurn || !this.isModelTurn(lastTurn)) {
         const captured = networkResponseStore.peekCapturedSince(this.lastPromptSubmittedAt);
         // Tool calls are worth a long wait: in a hidden tab a long thought block is typed out very slowly.
@@ -644,6 +659,33 @@ export class ToolTurnOrchestrator {
       this.isSettlingTurn = false;
       composerBridge.syncRunButtonPresentation();
     }
+  }
+
+  /** Rerun the failed reply after a pause. A rerun that fails too comes back here, so this goes on until one succeeds. */
+  private retryInternalError(): void {
+    const seconds = useUIStore.getState().internalErrorRetrySec;
+    this.showIssueWithAutoRetry(
+      {
+        label: 'Internal error',
+        message: `Gemini failed with an internal error; rerunning ${seconds}s after each one until it answers.`,
+        retryLabel: 'Rerun now',
+        onRetry: async () => {
+          if (!useUIStore.getState().retryInternalErrorsEnabled) {
+            await this.finishWithoutTools();
+            return;
+          }
+          this.retryInternalError(); // until the new request starts, see handleRequestChange
+          const issue = composerBridge.getTurnIssue();
+          const button = findRerunButton() ?? (await revealRerunButton());
+          if (composerBridge.getTurnIssue() !== issue) return; // dismissed, or the user sent a message or left the chat
+          if (button) health.report('internal-error-retry', 'ok', 'Last internal error was rerun');
+          else health.report('internal-error-retry', 'warn', 'The Rerun button of the failed reply was not found');
+          button?.click();
+        },
+      },
+      () => !composerBridge.isModelGenerating(),
+      seconds * 1000,
+    );
   }
 
   /** No tools to run after this reply: hand over to the user's queued messages. */
@@ -785,6 +827,7 @@ export class ToolTurnOrchestrator {
    */
   private checkResponseTap(turn: HTMLElement, domCallCount: number, captured: CapturedGenerateResponse | null): void {
     if (this.lastPromptSubmittedAt === 0) return; // reply not produced by a send we observed
+    if (captured?.isInternalError) return; // the page shows an error, not a reply
     if (!captured) {
       health.report(
         'response-tap',
@@ -939,8 +982,6 @@ export class ToolTurnOrchestrator {
   ): void {
     this.stopAutoRetry();
     composerBridge.showTurnIssue(issue);
-    // Poll often enough to honour the deadline even when retries are spaced out.
-    const tickMs = deadline ? Math.min(checkEveryMs, AUTO_RETRY_CHECK_MS) : checkEveryMs;
     let lastAttemptAt = Date.now();
     this.autoRetryTimer = setInterval(() => {
       if (composerBridge.getTurnIssue() !== issue) {
@@ -959,7 +1000,7 @@ export class ToolTurnOrchestrator {
       logger.debug(`Auto-retrying stalled turn: ${issue.label}`);
       composerBridge.clearTurnIssue();
       void Promise.resolve(issue.onRetry?.()).catch(err => logger.error('Auto-retry failed:', err));
-    }, tickMs);
+    }, AUTO_RETRY_TICK_MS);
   }
 
   private stopAutoRetry(): void {

@@ -94,3 +94,16 @@ test('Prompt box: native transport textarea, container and mic button', () => {
 test('Pages: chat page detection', () => {
   assert.equal(dom.isOnChatPage(), true);
 });
+
+test('Rerun is taken from the latest reply or its user message, never from an earlier one', () => {
+  const turn = (role: string, id: string, hasButton = true) =>
+    `<ms-chat-turn><div data-turn-role="${role}"></div>${hasButton ? `<button name="rerun-button" id="${id}"></button>` : ''}</ms-chat-turn>`;
+  const found = (...turns: string[]) => {
+    happy.document.body.innerHTML = turns.join('');
+    return dom.findRerunButton()?.id;
+  };
+  const earlier = turn('User', 'u1') + turn('Model', 'm1');
+  assert.equal(found(earlier, turn('User', 'u2'), turn('Model', 'm2')), 'm2');
+  assert.equal(found(earlier, turn('User', 'u2'), turn('Model', 'm2', false)), 'u2');
+  assert.equal(found(earlier, turn('User', 'u2', false), turn('Model', 'm2', false)), undefined);
+});

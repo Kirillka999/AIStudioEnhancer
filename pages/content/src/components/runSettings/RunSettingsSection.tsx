@@ -118,6 +118,11 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
             onChange={ui.setBetterMessageButtonsEnabled}
           />
           <ToggleRow
+            label="Retry internal errors"
+            checked={ui.retryInternalErrorsEnabled}
+            onChange={ui.setRetryInternalErrorsEnabled}
+          />
+          <ToggleRow
             label="Quote selection"
             checked={ui.quoteSelectionEnabled}
             onChange={ui.setQuoteSelectionEnabled}

@@ -277,6 +277,8 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
           blockAbTestsEnabled: ui.blockAbTestsEnabled,
           blockWinterEffectsEnabled: ui.blockWinterEffectsEnabled,
           betterMessageButtonsEnabled: ui.betterMessageButtonsEnabled,
+          retryInternalErrorsEnabled: ui.retryInternalErrorsEnabled,
+          internalErrorRetrySec: ui.internalErrorRetrySec,
           abTestBlocker: await abTestBlockerService.refreshStatus(),
           quoteSelectionEnabled: ui.quoteSelectionEnabled,
           quoteButtonVisible: quoteSelectionService.isVisible(),

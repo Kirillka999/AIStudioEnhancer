@@ -330,6 +330,14 @@ export function registerProbes(): void {
   });
 
   health.register({
+    id: 'internal-error-retry',
+    title: 'Retry of internal errors',
+    assumption: `A failed reply, or the user message above it, has a Rerun button matching \`${AISTUDIO.rerunButton.sel}\`.`,
+    usedBy: 'Retry internal errors toggle.',
+    fixIn: `${DOM_FILE}: AISTUDIO.rerunButton, findRerunButton(), revealRerunButton(); isInternalError() in services/network-response-store.ts`,
+  });
+
+  health.register({
     id: 'mcp-connection',
     title: 'MCP server availability',
     assumption: 'The MCP server is reachable when Gemini asks for tools.',

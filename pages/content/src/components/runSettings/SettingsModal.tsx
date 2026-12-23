@@ -67,6 +67,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const setUnreachableSec = useUIStore(s => s.setMcpUnreachableTimeoutSec);
   const toolTimeoutSec = useUIStore(s => s.toolCallTimeoutSec);
   const setToolTimeoutSec = useUIStore(s => s.setToolCallTimeoutSec);
+  const retrySec = useUIStore(s => s.internalErrorRetrySec);
+  const setRetrySec = useUIStore(s => s.setInternalErrorRetrySec);
 
   if (!open) return null;
 
@@ -99,6 +101,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           max={3600}
           step={10}
           onCommit={setUnreachableSec}
+        />
+
+        <p className="ase-settings-section-title">Internal errors</p>
+        <SecondsField
+          id="ase-settings-internal-error-retry"
+          label="Pause before a retry"
+          help="How long to wait after each internal error before the reply is rerun."
+          value={retrySec}
+          min={1}
+          max={3600}
+          step={1}
+          onCommit={setRetrySec}
         />
 
         <p className="ase-settings-section-title">Diagnostics</p>

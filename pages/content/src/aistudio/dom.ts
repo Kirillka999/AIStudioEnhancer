@@ -32,6 +32,9 @@ export const AISTUDIO = {
   deleteMenuItem: { sel: '[role="menuitem"][jslog^="282202;"]', usedBy: 'Better message buttons toggle' },
   deleteIcon: { sel: 'delete', usedBy: 'Better message buttons toggle' },
 
+  /** Rerun in the row of buttons under a message. */
+  rerunButton: { sel: 'button[name="rerun-button"]', usedBy: 'Retry internal errors toggle' },
+
   promptBox: { sel: 'ms-prompt-box', usedBy: 'composer, quote button, STT' },
   promptBoxContainer: { sel: '.prompt-box-container', usedBy: 'composer mounting, STT, attachments' },
   nativePromptTextarea: { sel: 'textarea[formcontrolname="promptText"]', usedBy: 'sending every message' },
@@ -139,6 +142,35 @@ export const getTurnOptions = (): HTMLElement[] => qa(AISTUDIO.turnOptions.sel);
 export function findDeleteMenuItem(): HTMLButtonElement | null {
   const menu = q('.cdk-overlay-container [role="menu"]');
   return menu && findButtonByIcon(menu, AISTUDIO.deleteIcon.sel);
+}
+
+/**
+ * Rerun of the latest reply: under the reply itself, or under the user message it answers (AI Studio does the
+ * same for both). Never of an earlier one, whose reply would be replaced.
+ */
+export function findRerunButton(): HTMLButtonElement | null {
+  for (const turn of getChatTurns().reverse()) {
+    const btn = q<HTMLButtonElement>(AISTUDIO.rerunButton.sel, turn);
+    if (btn || getTurnRole(turn) === 'User') return btn;
+  }
+  return null;
+}
+
+/**
+ * The same when the latest reply is scrolled far away, where AI Studio renders no buttons. For a moment the reply is
+ * moved into view unseen, because scrolling to it would take the user away from what they are reading.
+ */
+export async function revealRerunButton(): Promise<HTMLButtonElement | null> {
+  const turn = getChatTurns().at(-1);
+  if (!turn) return null;
+  turn.style.opacity = '0';
+  turn.style.transform = `translateY(${-turn.getBoundingClientRect().top}px)`;
+  let btn: HTMLButtonElement | null = null;
+  for (const end = Date.now() + 1000; !btn && Date.now() < end; btn = findRerunButton()) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  turn.style.opacity = turn.style.transform = '';
+  return btn;
 }
 
 // ---------------------------------------------------------------------------------------------------------

@@ -12,6 +12,9 @@ interface UIState {
   blockAbTestsEnabled: boolean; // Prevent AI Studio from opting GenerateContent requests into inline A/B voting
   blockWinterEffectsEnabled: boolean; // Hide AI Studio's seasonal ice/snow overlays on the prompt box
   betterMessageButtonsEnabled: boolean; // Show Delete in the row of buttons under a message instead of its menu
+  retryInternalErrorsEnabled: boolean; // Rerun a reply that failed with an internal error until it succeeds
+  /** Pause between an internal error and the rerun. */
+  internalErrorRetrySec: number;
   /** How long tool calls wait for an unreachable MCP server before Gemini is told they failed. */
   mcpUnreachableTimeoutSec: number;
   /** Max run time of one MCP tool call before it fails with a timeout. */
@@ -27,6 +30,8 @@ interface UIState {
   setBlockAbTestsEnabled: (enabled: boolean) => void;
   setBlockWinterEffectsEnabled: (enabled: boolean) => void;
   setBetterMessageButtonsEnabled: (enabled: boolean) => void;
+  setRetryInternalErrorsEnabled: (enabled: boolean) => void;
+  setInternalErrorRetrySec: (seconds: number) => void;
   setMcpUnreachableTimeoutSec: (seconds: number) => void;
   setToolCallTimeoutSec: (seconds: number) => void;
   setQuoteSelectionEnabled: (enabled: boolean) => void;
@@ -41,6 +46,8 @@ const initialState = {
   blockAbTestsEnabled: true, // Default to enabled - prevent random inline A/B preference tests
   blockWinterEffectsEnabled: true,
   betterMessageButtonsEnabled: true,
+  retryInternalErrorsEnabled: true,
+  internalErrorRetrySec: 2,
   mcpUnreachableTimeoutSec: 60,
   toolCallTimeoutSec: 30,
   quoteSelectionEnabled: true, // Default to enabled - show floating Quote button on chat text selection
@@ -78,6 +85,15 @@ export const useUIStore = create<UIState>()(
 
         setBetterMessageButtonsEnabled: (enabled: boolean) => {
           set({ betterMessageButtonsEnabled: enabled });
+        },
+
+        setRetryInternalErrorsEnabled: (enabled: boolean) => {
+          set({ retryInternalErrorsEnabled: enabled });
+        },
+
+        setInternalErrorRetrySec: (seconds: number) => {
+          const value = Number.isFinite(seconds) ? Math.min(3600, Math.max(1, Math.round(seconds))) : 2;
+          set({ internalErrorRetrySec: value });
         },
 
         setMcpUnreachableTimeoutSec: (seconds: number) => {
@@ -121,6 +137,8 @@ export const useUIStore = create<UIState>()(
           blockAbTestsEnabled: state.blockAbTestsEnabled,
           blockWinterEffectsEnabled: state.blockWinterEffectsEnabled,
           betterMessageButtonsEnabled: state.betterMessageButtonsEnabled,
+          retryInternalErrorsEnabled: state.retryInternalErrorsEnabled,
+          internalErrorRetrySec: state.internalErrorRetrySec,
           mcpUnreachableTimeoutSec: state.mcpUnreachableTimeoutSec,
           toolCallTimeoutSec: state.toolCallTimeoutSec,
           quoteSelectionEnabled: state.quoteSelectionEnabled,

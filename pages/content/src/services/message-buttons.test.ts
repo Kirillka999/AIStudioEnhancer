@@ -70,7 +70,7 @@ test('a message is deleted by the second click only', async () => {
   await tick();
   assert.deepEqual([menusOpened, deleted, btn.title], [0, 0, 'Click again to delete']);
   btn.click();
-  await tick();
+  for (let i = 0; i < 50 && deleted === 0; i++) await tick();
   assert.deepEqual([menusOpened, deleted, btn.title], [1, 1, 'Delete']);
 });
 

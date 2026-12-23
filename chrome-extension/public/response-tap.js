@@ -12,7 +12,8 @@
   window.__aistudioEnhancerResponseTapInstalled = true;
 
   var SOURCE = 'aistudio-enhancer-response-tap';
-  var MATCH_RE = /GenerateContent/i;
+  /** Only the path counts: AI Studio's error reports quote the failed URL in their query. */
+  var MATCH_RE = /^[^?#]*GenerateContent(?:[?#]|$)/i;
   var xhrUrls = new WeakMap();
 
   var nextRequestId = 1;
@@ -34,8 +35,9 @@
     }
   }
 
-  function postBody(request, body) {
-    if (!body || typeof body !== 'string') return;
+  /** `httpStatus` tells how a request failed whose body has no error code. */
+  function postBody(request, body, httpStatus) {
+    if (typeof body !== 'string') return;
     try {
       window.postMessage(
         {
@@ -44,6 +46,7 @@
           url: request.url,
           startedAt: request.startedAt,
           body: body,
+          httpStatus: httpStatus,
           ts: Date.now(),
         },
         window.location.origin,
@@ -72,22 +75,22 @@
       var url = xhrUrls.get(this);
       if (url && MATCH_RE.test(url)) {
         var current = createRequest(url);
-        this.addEventListener('load', function () {
-          try {
-            if (this.responseType === '' || this.responseType === 'text') {
-              postBody(current, this.responseText);
-            }
-          } catch (_) {
-            /* ignore */
-          }
-        });
-        // `loadend` follows load, error, abort and timeout alike.
+        // Every request ends in readyState 4, also a failed or aborted one (without a status). Capturing, to run
+        // before AI Studio's own listener: that one calls abort(), which resets the status.
         this.addEventListener(
-          'loadend',
+          'readystatechange',
           function () {
+            if (this.readyState !== 4) return;
+            try {
+              if (this.status && (this.responseType === '' || this.responseType === 'text')) {
+                postBody(current, this.responseText, this.status);
+              }
+            } catch (_) {
+              /* ignore */
+            }
             postLifecycle('generate-content-end', current);
           },
-          { once: true },
+          true,
         );
         request = current;
         postLifecycle('generate-content-start', current);
@@ -98,7 +101,7 @@
     try {
       return origSend.apply(this, arguments);
     } catch (err) {
-      if (request) postLifecycle('generate-content-end', request); // never sent, so no loadend
+      if (request) postLifecycle('generate-content-end', request); // never sent
       throw err;
     }
   };
@@ -129,7 +132,7 @@
                   .text()
                   .then(
                     function (text) {
-                      postBody(request, text);
+                      postBody(request, text, res.status);
                       end();
                     },
                     end,
