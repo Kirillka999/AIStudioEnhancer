@@ -65,6 +65,8 @@ Instead of a local proxy you can use remote MCP servers through a [GeminiMCPRela
 
 ### From Releases
 
+In Firefox the extension updates itself: Firefox looks for a new release about once a day. Versions up to 1.1.0 cannot do this yet, so install a newer one by hand once. In Chrome updates are manual.
+
 Download the latest archive using the buttons at the top of this page (or from [Releases](https://github.com/Kirillka999/AIStudioEnhancer/releases/latest)):
 
 - **Chrome** — Unzip `AIStudioEnhancer-chrome.zip`, open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the extracted folder.

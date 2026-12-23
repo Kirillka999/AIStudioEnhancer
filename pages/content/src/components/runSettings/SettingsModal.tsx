@@ -3,6 +3,9 @@ import { useEffect, useState } from 'react';
 import { useUIStore } from '../../stores/ui.store';
 import { DiagnosticsRow } from './DiagnosticsRow';
 
+/** Read once: after an update the page's old script can no longer ask the browser for it. */
+const VERSION = chrome.runtime.getManifest().version;
+
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
@@ -98,6 +101,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
             <h2 id="ase-settings-modal-title" className="ase-modal-title">
               Settings
             </h2>
+            <span className="ase-status-pill">v{VERSION}</span>
           </div>
           <button type="button" className="ase-icon-btn" aria-label="Close settings" onClick={onClose}>
             <span className="material-symbols-outlined notranslate" aria-hidden="true">

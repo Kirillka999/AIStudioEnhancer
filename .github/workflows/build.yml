@@ -1,12 +1,7 @@
 name: Build & Release Extension (Chrome & Firefox)
 
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag (leave empty to use v<version> from package.json)'
-        required: false
-        default: ''
+  workflow_dispatch: # the release tag is v<version> from package.json
 
 permissions:
   contents: write
@@ -19,6 +14,21 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check that the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$VERSION" != "$(node -p "require('./chrome-extension/package.json').version")" ]; then
+            echo "::error::package.json and chrome-extension/package.json have different versions. Run: pnpm update-version <x.y.z>"
+            exit 1
+          fi
+          LATEST=$(gh release view --json tagName -q .tagName 2>/dev/null | sed 's/^v//' || true)
+          if [ -n "$LATEST" ] && [ "$(printf '%s\n' "$LATEST" "$VERSION" | sort -V | tail -1)" = "$LATEST" ]; then
+            echo "::error::Version $VERSION is not newer than the latest release $LATEST, so Firefox would not update. Run: pnpm update-version <x.y.z>"
+            exit 1
+          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -61,6 +71,9 @@ jobs:
               --api-secret "$AMO_JWT_SECRET" \
               --ignore-files '*.map'
             cp signed-firefox/*.xpi release-assets/AIStudioEnhancer-firefox.xpi
+            # Installed copies find the new version through this file. Only for a signed build: Firefox installs no other.
+            node scripts/make-firefox-updates.mjs release-assets/AIStudioEnhancer-firefox.xpi \
+              "v$(node -p "require('./package.json').version")" release-assets/updates.json
           else
             echo "::warning::AMO_JWT_ISSUER / AMO_JWT_SECRET secrets are not configured; packaging unsigned Firefox .xpi"
             pnpm -F zipper zip
@@ -77,26 +90,9 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-          else
-            VERSION=$(node -p "require('./package.json').version")
-            TAG="v${VERSION}"
-          fi
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              release-assets/AIStudioEnhancer-chrome.zip \
-              release-assets/AIStudioEnhancer-firefox.xpi \
-              --clobber
-            gh release edit "$TAG" --latest
-          else
-            gh release create "$TAG" \
-              release-assets/AIStudioEnhancer-chrome.zip \
-              release-assets/AIStudioEnhancer-firefox.xpi \
-              --title "AIStudioEnhancer $TAG" \
-              --generate-notes \
-              --latest
-          fi
+          TAG="v$(node -p "require('./package.json').version")"
+          gh release create "$TAG" release-assets/* \
+            --title "AIStudioEnhancer $TAG" \
+            --generate-notes \
+            --latest

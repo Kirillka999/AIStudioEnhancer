@@ -389,6 +389,13 @@ chrome.runtime.onStartup.addListener(() => {
   initializeExtension().catch(err => logger.error('Error initializing on startup:', err));
 });
 
+// Firefox updates the extension by itself. Installing cuts off the pages that are open (a running tool loop would
+// stop), so with an AI Studio tab open it waits: Firefox then installs the update at the next browser start.
+chrome.runtime.onUpdateAvailable.addListener(async () => {
+  const tabs = await chrome.tabs.query({ url: '*://*.aistudio.google.com/*' });
+  if (tabs.length === 0) chrome.runtime.reload();
+});
+
 // Start extension initialization
 initializeExtension()
   .then(() => {

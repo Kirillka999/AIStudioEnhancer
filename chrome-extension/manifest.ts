@@ -25,6 +25,8 @@ const manifest = {
     gecko: {
       id: 'aistudio-enhancer@kirillka999.github.io',
       strict_min_version: '140.0',
+      // Firefox checks this file about once a day; .github/workflows/build.yml publishes it with every release.
+      update_url: 'https://github.com/Kirillka999/AIStudioEnhancer/releases/latest/download/updates.json',
     },
   },
   version: packageJson.version,
