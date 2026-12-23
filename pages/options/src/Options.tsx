@@ -29,6 +29,7 @@ const Options = () => {
 
   const [uri, setUri] = useState('');
   const [ctype, setCtype] = useState<ConnectionType>('sse');
+  const [isRelay, setIsRelay] = useState(false);
   const [connected, setConnected] = useState<boolean | null>(null);
   const [mcpErr, setMcpErr] = useState('');
   const { saved: mcpSaved, flash: mcpFlash } = useSavedFlash();
@@ -38,6 +39,7 @@ const Options = () => {
       .then(cfg => {
         setUri(cfg.uri);
         setCtype(cfg.connectionType);
+        setIsRelay(cfg.mode === 'relay');
       })
       .catch(e => setMcpErr(String(e)));
   }, []);
@@ -101,6 +103,12 @@ const Options = () => {
               <option value="streamable-http">Streamable HTTP</option>
             </select>
           </Field>
+          {isRelay ? (
+            <p className={caution}>
+              AIStudioEnhancer uses the MCP relay now, and the status above is the relay's. This server is used after
+              you switch to Local server in AI Studio: Run settings, MCP, Edit.
+            </p>
+          ) : null}
           <div className="flex items-center gap-3">
             <button type="button" className={primaryButtonClass} onClick={saveServer}>
               Save

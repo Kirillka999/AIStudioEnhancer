@@ -18,7 +18,7 @@
     "lint:fix": "pnpm lint --fix",
     "prettier": "prettier . --write --ignore-path ../../.prettierignore",
     "type-check": "tsc --noEmit",
-    "test": "tsx --test 'src/**/*.test.ts'"
+    "test": "tsx --test 'src/**/*.test.ts' '../../chrome-extension/src/**/*.test.ts'"
   },
   "dependencies": {
     "@extension/env": "workspace:*",

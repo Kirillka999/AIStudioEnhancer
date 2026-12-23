@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useState } from 'react';
 import { useUIStore } from '../../stores/ui.store';
+import { McpStatus } from './McpStatus';
 import { SlideSwitch } from './SlideSwitch';
 import { DiagnosticsRow } from './DiagnosticsRow';
 
@@ -89,6 +90,7 @@ export const RunSettingsSection: React.FC<RunSettingsSectionProps> = ({
               <p className="ase-setting-label">MCP</p>
             </div>
             <div className="ase-setting-actions">
+              <McpStatus muted={!mcpEnabled} />
               <button
                 type="button"
                 className={`ase-edit-btn${mcpEnabled ? '' : ' ase-edit-btn--muted'}`}

@@ -71,9 +71,7 @@ export interface ForceReconnectResponse {
 // Server configuration
 export interface GetServerConfigRequest {}
 
-export interface GetServerConfigResponse {
-  config: ServerConfig;
-}
+export type GetServerConfigResponse = ServerConfig & { relayErrors: Record<string, string> };
 
 export interface UpdateServerConfigRequest {
   config: Partial<ServerConfig>;
@@ -105,6 +103,8 @@ export interface ConnectionStatusChangedBroadcast {
 
 export interface ToolUpdateBroadcast {
   tools: Tool[];
+  /** MCP relay only: server name -> why it has no tools. */
+  relayErrors: Record<string, string>;
 }
 
 export interface ServerConfigUpdatedBroadcast {

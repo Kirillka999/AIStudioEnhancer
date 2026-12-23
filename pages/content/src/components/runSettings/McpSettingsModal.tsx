@@ -5,8 +5,18 @@ import { useToolStore } from '../../stores/tool.store';
 import { useUIStore } from '../../stores/ui.store';
 import { mcpClient } from '../../core/mcp-client';
 import { META_TOOLS } from '../../core/metaTools';
-import type { ConnectionType, Tool } from '../../types/stores';
+import type { ConnectionType, McpMode, RelayServer, Tool } from '../../types/stores';
+import { copyText } from '../../utils/copy-text';
+import { RelayServers } from './RelayServers';
 import { SlideSwitch } from './SlideSwitch';
+
+const MODES: { mode: McpMode; label: string }[] = [
+  { mode: 'local', label: 'Local server' },
+  { mode: 'relay', label: 'MCP relay' },
+];
+
+/** Starts the local MCP proxy. Keep in sync with "Running the MCP Proxy" in README.md. */
+const PROXY_COMMAND = 'npx -y @srbhptl39/mcp-superassistant-proxy@latest --config ./config.json --outputTransport sse';
 
 interface ExtendedTool extends Tool {
   displayName: string;
@@ -36,7 +46,10 @@ function formatSchema(tool: Tool): string {
 }
 
 export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClose }) => {
-  const { status, isReconnecting, error: connectionError, serverConfig } = useConnectionStore();
+  const { status, isReconnecting, error: connectionError, serverConfig, relayErrors } = useConnectionStore();
+  const { relay } = serverConfig;
+  const isRelay = serverConfig.mode === 'relay';
+  const endpoint = isRelay ? relay.url : serverConfig.uri;
   const isConnected = status === 'connected';
   const {
     availableTools,
@@ -58,15 +71,20 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
   const [isEditingEndpoint, setIsEditingEndpoint] = useState(false);
   const [draftUri, setDraftUri] = useState(serverConfig.uri || '');
   const [draftType, setDraftType] = useState<ConnectionType>(serverConfig.connectionType || 'sse');
+  const [draftRelayUrl, setDraftRelayUrl] = useState('');
+  const [draftRelayKey, setDraftRelayKey] = useState('');
   const [isSavingEndpoint, setIsSavingEndpoint] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [commandCopied, setCommandCopied] = useState(false);
 
   useEffect(() => {
     if (!isEditingEndpoint) {
       setDraftUri(serverConfig.uri || '');
       setDraftType(serverConfig.connectionType || 'sse');
+      setDraftRelayUrl(relay.url);
+      setDraftRelayKey(relay.apiKey);
     }
-  }, [serverConfig.uri, serverConfig.connectionType, isEditingEndpoint]);
+  }, [serverConfig.uri, serverConfig.connectionType, relay.url, relay.apiKey, isEditingEndpoint]);
 
   // Refresh status & tool enablement when modal opens
   useEffect(() => {
@@ -195,9 +213,38 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
     }
   }, [isConnected]);
 
+  const handleCopyCommand = useCallback(async () => {
+    await copyText(PROXY_COMMAND);
+    setCommandCopied(true);
+    setTimeout(() => setCommandCopied(false), 1500);
+  }, []);
+
+  /** The background reconnects by itself and reports the new status and tools. */
+  const updateConfig = useCallback(async (config: Parameters<typeof mcpClient.updateServerConfig>[0]) => {
+    setActionError(null);
+    try {
+      await mcpClient.updateServerConfig(config);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleModeChange = (mode: McpMode) => {
+    if (mode === serverConfig.mode) return;
+    setIsEditingEndpoint(false);
+    void updateConfig({ mode });
+  };
+
+  const handleServersChange = (servers: RelayServer[]) => void updateConfig({ relay: { ...relay, servers } });
+
   const handleSaveEndpoint = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
+      if (isRelay) {
+        await updateConfig({ relay: { ...relay, url: draftRelayUrl.trim(), apiKey: draftRelayKey.trim() } });
+        setIsEditingEndpoint(false);
+        return;
+      }
       const trimmed = draftUri.trim();
       if (!trimmed) return;
       setActionError(null);
@@ -212,7 +259,7 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
         setIsSavingEndpoint(false);
       }
     },
-    [draftUri, draftType],
+    [draftUri, draftType, isRelay, relay, draftRelayUrl, draftRelayKey, updateConfig],
   );
 
   if (!open) return null;
@@ -271,13 +318,27 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
 
         {/* Connected Proxy / Endpoint Strip */}
         <div className="ase-connection-bar">
+          <div className="ase-segmented" role="radiogroup" aria-label="Where MCP tools come from">
+            {MODES.map(({ mode, label }) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={serverConfig.mode === mode}
+                className="ase-segmented-btn"
+                onClick={() => handleModeChange(mode)}>
+                {label}
+              </button>
+            ))}
+          </div>
+
           <div className="ase-connection-row">
             <div className="ase-connection-meta">
               <span className="ase-transport-chip">
-                {TRANSPORT_LABELS[serverConfig.connectionType] || serverConfig.connectionType}
+                {isRelay ? 'Relay' : TRANSPORT_LABELS[serverConfig.connectionType] || serverConfig.connectionType}
               </span>
-              <span className="ase-endpoint-uri" title={serverConfig.uri}>
-                {serverConfig.uri || 'No server configured'}
+              <span className="ase-endpoint-uri" title={endpoint}>
+                {endpoint || (isRelay ? 'No relay address' : 'No server configured')}
               </span>
             </div>
             <div className="ase-connection-actions">
@@ -302,41 +363,89 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
                 <span className="material-symbols-outlined notranslate" aria-hidden="true">
                   tune
                 </span>
-                {isEditingEndpoint ? 'Cancel' : 'Server'}
+                {isEditingEndpoint ? 'Cancel' : isRelay ? 'Relay' : 'Server'}
               </button>
             </div>
           </div>
 
           {isEditingEndpoint && (
             <form className="ase-endpoint-form" onSubmit={handleSaveEndpoint}>
-              <input
-                type="text"
-                className="ase-input"
-                value={draftUri}
-                onChange={e => setDraftUri(e.target.value)}
-                placeholder="http://localhost:3006/sse"
-                aria-label="MCP server URL"
-              />
-              <select
-                className="ase-select"
-                value={draftType}
-                onChange={e => setDraftType(e.target.value as ConnectionType)}
-                aria-label="MCP transport type">
-                <option value="sse">SSE</option>
-                <option value="streamable-http">Streamable HTTP</option>
-                <option value="websocket">WebSocket</option>
-              </select>
-              <button type="submit" className="ase-primary-btn" disabled={isSavingEndpoint || !draftUri.trim()}>
+              {isRelay ? (
+                <>
+                  <input
+                    type="text"
+                    className="ase-input"
+                    value={draftRelayUrl}
+                    onChange={e => setDraftRelayUrl(e.target.value)}
+                    placeholder="https://relay.example.com"
+                    aria-label="MCP relay URL"
+                  />
+                  <input
+                    type="password"
+                    className="ase-input"
+                    value={draftRelayKey}
+                    onChange={e => setDraftRelayKey(e.target.value)}
+                    placeholder="API key (optional)"
+                    aria-label="MCP relay API key"
+                    autoComplete="off"
+                  />
+                </>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    className="ase-input"
+                    value={draftUri}
+                    onChange={e => setDraftUri(e.target.value)}
+                    placeholder="http://localhost:3006/sse"
+                    aria-label="MCP server URL"
+                  />
+                  <select
+                    className="ase-select"
+                    value={draftType}
+                    onChange={e => setDraftType(e.target.value as ConnectionType)}
+                    aria-label="MCP transport type">
+                    <option value="sse">SSE</option>
+                    <option value="streamable-http">Streamable HTTP</option>
+                    <option value="websocket">WebSocket</option>
+                  </select>
+                </>
+              )}
+              <button
+                type="submit"
+                className="ase-primary-btn"
+                disabled={isSavingEndpoint || !(isRelay ? draftRelayUrl : draftUri).trim()}>
                 {isSavingEndpoint ? 'Connecting…' : 'Save'}
               </button>
             </form>
           )}
 
           {displayError && <div className="ase-connection-error">{displayError}</div>}
+
+          {!isRelay && (
+            <div className="ase-command">
+              <div className="ase-command-header">
+                <span>Run this in a terminal to start the local server</span>
+                <button
+                  type="button"
+                  className="ase-text-btn"
+                  aria-label="Copy server start command"
+                  onClick={() => void handleCopyCommand()}>
+                  <span className="material-symbols-outlined notranslate" aria-hidden="true">
+                    {commandCopied ? 'check' : 'content_copy'}
+                  </span>
+                  {commandCopied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <code className="ase-command-text">{PROXY_COMMAND}</code>
+            </div>
+          )}
         </div>
 
         {/* Scrollable Server & Tool List */}
         <div className="ase-modal-body">
+          {isRelay && <RelayServers servers={relay.servers} errors={relayErrors} onChange={handleServersChange} />}
+
           <div className="ase-toolbar">
             <div className="ase-search-box">
               <span className="material-symbols-outlined notranslate ase-search-icon" aria-hidden="true">
@@ -398,15 +507,23 @@ export const McpSettingsModal: React.FC<McpSettingsModalProps> = ({ open, onClos
                 {searchTerm
                   ? 'No matching tools'
                   : isConnected
-                    ? 'No tools exposed by server'
-                    : 'No MCP server connected'}
+                    ? isRelay
+                      ? 'No tools yet'
+                      : 'No tools exposed by server'
+                    : isRelay
+                      ? 'MCP relay not connected'
+                      : 'No MCP server connected'}
               </p>
               <p className="ase-empty-subtitle">
                 {searchTerm
                   ? 'Try a different server or tool name.'
-                  : isConnected
-                    ? 'Connected to the proxy, but no tools were returned. Try refreshing.'
-                    : 'Start your local MCP proxy or update the server URL above, then click Reconnect.'}
+                  : isRelay
+                    ? isConnected
+                      ? 'Add a server above, or switch one on.'
+                      : 'Click Relay above and enter its address.'
+                    : isConnected
+                      ? 'Connected to the proxy, but no tools were returned. Try refreshing.'
+                      : 'Start your local MCP proxy or update the server URL above, then click Reconnect.'}
               </p>
             </div>
           ) : (

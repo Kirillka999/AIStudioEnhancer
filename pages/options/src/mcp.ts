@@ -5,6 +5,8 @@
 export type ConnectionType = 'sse' | 'websocket' | 'streamable-http';
 
 export interface ServerConfig {
+  /** Set on the AI Studio page; the fields below are for the local server only. */
+  mode?: 'local' | 'relay';
   uri: string;
   connectionType: ConnectionType;
 }

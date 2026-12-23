@@ -2,6 +2,7 @@ import 'webextension-polyfill';
 import {
   runWithBackwardsCompatibility,
   forceReconnectToMcpServer,
+  disconnectFromMcpServer,
   checkMcpServerConnection,
   onMcpConnectionStatusChange,
   callToolWithBackwardsCompatibility,
@@ -10,6 +11,8 @@ import {
   type TransportType,
 } from '../mcpclient/index';
 import { initDevDebugBridge } from './dev-debug-bridge';
+import { RelayClient, normalizeRelayConfig } from './mcp-relay';
+import type { McpMode, RelayConfig, ServerConfig } from '../../../pages/content/src/types/stores';
 
 // Import message types for type safety
 import type {
@@ -52,6 +55,9 @@ function defaultUrlFor(type: ConnectionType): string {
 // Background script state management with connection type support
 let serverUrl: string = DEFAULT_SSE_URL;
 let connectionType: ConnectionType = DEFAULT_CONNECTION_TYPE;
+let mcpMode: McpMode = 'local';
+let relayConfig: RelayConfig = normalizeRelayConfig(null);
+const relayClient = new RelayClient(() => applyStatus(false));
 let isConnected: boolean = false;
 let connectionCount: number = 0;
 
@@ -61,8 +67,17 @@ let connectionCount: number = 0;
  */
 async function initializeServerConfig(): Promise<void> {
   try {
-    const result = await chrome.storage.local.get<{ mcpServerUrl?: string; mcpConnectionType?: ConnectionType }>(['mcpServerUrl', 'mcpConnectionType']);
-    
+    const result = await chrome.storage.local.get<{
+      mcpServerUrl?: string;
+      mcpConnectionType?: ConnectionType;
+      mcpMode?: McpMode;
+      mcpRelay?: unknown;
+    }>(['mcpServerUrl', 'mcpConnectionType', 'mcpMode', 'mcpRelay']);
+
+    mcpMode = result.mcpMode === 'relay' ? 'relay' : 'local';
+    relayConfig = normalizeRelayConfig(result.mcpRelay);
+    relayClient.setConfig(relayConfig);
+
     // Load connection type first to determine default URL
     connectionType = (result.mcpConnectionType as ConnectionType) || DEFAULT_CONNECTION_TYPE;
     serverUrl = result.mcpServerUrl || defaultUrlFor(connectionType);
@@ -89,17 +104,53 @@ function getServerUrl(): string {
   return serverUrl;
 }
 
-/**
- * Update the server configuration
- * Replaces mcpInterface.updateServerUrl()
- */
-function updateServerConfig(url: string, type?: ConnectionType): void {
-  serverUrl = url;
-  if (type) {
-    connectionType = type;
+const currentServerConfig = (): ServerConfig => ({ mode: mcpMode, uri: serverUrl, connectionType, relay: relayConfig });
+
+/** Bumped by every settings change, so that work started for the old settings can tell. */
+let configRevision = 0;
+
+/** Stores the given settings and applies them. Returns whether to reconnect (saving the local server always does). */
+async function updateServerConfig(update: Partial<ServerConfig>): Promise<boolean> {
+  const before = currentServerConfig();
+  if (update.mode === 'local' || update.mode === 'relay') mcpMode = update.mode;
+  if (update.uri !== undefined) {
+    serverUrl = update.uri;
+    connectionType = update.connectionType || (/^wss?:/i.test(update.uri) ? 'websocket' : 'sse');
   }
-  logger.debug('[Background] Server config updated to:', { url, type: connectionType });
+  if (update.relay) relayConfig = normalizeRelayConfig(update.relay);
+
+  const localChanged = serverUrl !== before.uri || connectionType !== before.connectionType;
+  const relayChanged = JSON.stringify(relayConfig) !== JSON.stringify(before.relay);
+  if (relayChanged) relayClient.setConfig(relayConfig);
+  configRevision++;
+  await chrome.storage.local.set({
+    mcpMode,
+    mcpRelay: relayConfig,
+    ...(update.uri !== undefined && { mcpServerUrl: serverUrl, mcpConnectionType: connectionType }),
+  });
+  return mcpMode !== before.mode || (mcpMode === 'relay' ? relayChanged : localChanged || update.uri !== undefined);
 }
+
+// --- The source in use: the local server or the MCP relay ---
+
+async function connectSource(force: boolean): Promise<void> {
+  if (mcpMode === 'relay') {
+    await disconnectFromMcpServer();
+    await relayClient.connect();
+  } else {
+    await (force ? forceReconnectToMcpServer : runWithBackwardsCompatibility)(getServerUrl(), connectionType);
+  }
+}
+
+const isSourceHealthy = (): Promise<boolean> =>
+  mcpMode === 'relay' ? relayClient.isHealthy() : checkMcpServerConnection();
+
+async function getSourceTools(forceRefresh: boolean): Promise<any[]> {
+  if (mcpMode === 'relay') return (await relayClient.getTools(forceRefresh)).tools;
+  return normalizeTools(await getPrimitivesWithBackwardsCompatibility(getServerUrl(), forceRefresh, connectionType));
+}
+
+const getRelayErrors = (): Record<string, string> => (mcpMode === 'relay' ? relayClient.errors : {});
 
 /**
  * Get connection status
@@ -168,13 +219,16 @@ const MAX_CONNECTION_ATTEMPTS = 3;
 
 const isConnecting = (): boolean => currentRun !== null;
 
-/** Fetch the tools of the current server and send them to all pages. */
+let lastPublishAt = 0;
+
+/** Fetch the tools of the current source and send them to all pages. */
 async function publishTools(): Promise<void> {
-  const uri = getServerUrl();
+  const revision = configRevision;
   try {
-    const primitives = await getPrimitivesWithBackwardsCompatibility(uri, true, connectionType);
-    if (uri !== getServerUrl()) return; // the server was changed meanwhile
-    broadcastToolsUpdateToContentScripts(normalizeTools(primitives));
+    const tools = await getSourceTools(true);
+    if (revision !== configRevision) return; // the settings were changed meanwhile
+    lastPublishAt = Date.now();
+    broadcastToolsUpdateToContentScripts(tools);
   } catch (error) {
     logger.warn('[Background] Error broadcasting tools:', error);
   }
@@ -198,20 +252,23 @@ async function connectToServer({ force = false } = {}): Promise<{ isConnected: b
 
   try {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const uri = getServerUrl();
-      logger.debug(`Connecting to MCP server via ${connectionType} (attempt ${attempt}/${maxAttempts}): ${uri}`);
+      logger.debug(`Connecting to MCP (${mcpMode}, attempt ${attempt}/${maxAttempts})`);
 
       let ok = false;
       try {
-        await (force ? forceReconnectToMcpServer : runWithBackwardsCompatibility)(uri, connectionType);
+        await connectSource(force);
         ok = true;
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
         logger.warn(`MCP server connection failed: ${lastError}`);
         // Connecting may have worked and only listing the tools failed.
-        ok = await checkMcpServerConnection();
+        ok = mcpMode === 'local' && (await checkMcpServerConnection());
       }
-      if (superseded()) return { isConnected: getConnectionStatus(), error: 'Replaced by a newer connection request' };
+      if (superseded()) {
+        // This attempt may have been for the local server, which is not wanted any more.
+        if (mcpMode === 'relay') void disconnectFromMcpServer();
+        return { isConnected: getConnectionStatus(), error: 'Replaced by a newer connection request' };
+      }
 
       updateConnectionStatus(ok);
       broadcastConnectionStatusToContentScripts(ok, !ok && force ? lastError : undefined);
@@ -244,7 +301,7 @@ function applyStatus(ok: boolean): void {
 // The client reports drops it noticed itself (WebSocket close, failed call): show them now, not at the next check.
 // Connects and deliberate disconnects are handled by their callers, so only drops are acted on.
 onMcpConnectionStatusChange(event => {
-  if (!event.dropped) return;
+  if (!event.dropped || mcpMode !== 'local') return;
   logger.debug('[Background] Connection dropped:', event.detail);
   applyStatus(false);
 });
@@ -253,8 +310,10 @@ onMcpConnectionStatusChange(event => {
 let lastHealthCheckAt = 0;
 let healthCheckInFlight: Promise<boolean> | null = null;
 function checkHealth(): Promise<boolean> {
-  healthCheckInFlight ??= checkMcpServerConnection()
+  const mode = mcpMode;
+  healthCheckInFlight ??= isSourceHealthy()
     .then(ok => {
+      if (mode !== mcpMode) return getConnectionStatus(); // about the source used before
       lastHealthCheckAt = Date.now();
       // Also covers a check that finishes after the caller stopped waiting. A connect in progress sets the status itself.
       if (!isConnecting()) applyStatus(ok);
@@ -279,6 +338,7 @@ async function getFreshConnectionStatus(): Promise<boolean> {
 }
 
 // Set up a periodic connection check with enhanced recovery logic
+const RELAY_RETRY_MS = 60000;
 const PERIODIC_CHECK_INTERVAL = 15000; // real ping each time, so a stopped proxy shows within ~15s
 setInterval(async () => {
   if (isConnecting()) return;
@@ -289,6 +349,9 @@ setInterval(async () => {
 
   if (isConnected && !wasConnected) {
     // Came back without connectToServer: also hand the pages the tools.
+    await publishTools();
+  } else if (isConnected && Object.keys(getRelayErrors()).length > 0 && Date.now() - lastPublishAt > RELAY_RETRY_MS) {
+    // The relay works but some servers behind it did not: they may be back.
     await publishTools();
   } else if (wasConnected === isConnected) {
     // Keep content scripts in sync even when nothing changed.
@@ -402,9 +465,13 @@ async function handleMcpMessage(
         }
 
         logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
-        result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName, connectionType, {
-          timeoutMs: typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : undefined,
-        });
+        const callTimeoutMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : undefined;
+        result =
+          mcpMode === 'relay'
+            ? await relayClient.callTool(toolName, args || {}, callTimeoutMs)
+            : await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName, connectionType, {
+                timeoutMs: callTimeoutMs,
+              });
         logger.debug(`Tool call completed: ${toolName}`);
         break;
       }
@@ -429,12 +496,10 @@ async function handleMcpMessage(
 
         let mcpTools: any[] = [];
         try {
-          const primitives = await getPrimitivesWithBackwardsCompatibility(getServerUrl(), forceRefresh, connectionType);
-          logger.debug(`Retrieved ${primitives.length} primitives from server`);
-
-          // Use the helper function to normalize tools with proper schema handling
-          mcpTools = normalizeTools(primitives);
-          logger.debug(`Returning ${mcpTools.length} normalized tools to content script`);
+          mcpTools = await getSourceTools(forceRefresh);
+          logger.debug(`Returning ${mcpTools.length} tools to content script`);
+          // A refresh can change which servers fail; the reply has the tools only.
+          if (forceRefresh && mcpMode === 'relay') broadcastToolsUpdateToContentScripts(mcpTools);
         } catch (error) {
           logger.error('[Background] Error getting tools:', error);
           mcpTools = [];
@@ -459,45 +524,26 @@ async function handleMcpMessage(
       }
 
       case 'mcp:get-server-config': {
-        const stored = await chrome.storage.local.get<{ mcpServerUrl?: string; mcpConnectionType?: ConnectionType }>(['mcpServerUrl', 'mcpConnectionType']);
-        result = { 
-          uri: stored.mcpServerUrl || defaultUrlFor(connectionType),
-          connectionType: stored.mcpConnectionType || connectionType
-        };
+        result = { ...currentServerConfig(), relayErrors: getRelayErrors() };
         break;
       }
 
       case 'mcp:update-server-config': {
-        const { config } = payload;
-        if (!config || typeof config.uri !== 'string') {
-          throw new Error('Invalid server config: uri is required');
+        const { config } = payload as { config?: Partial<ServerConfig> };
+        if (!config || (config.uri !== undefined && typeof config.uri !== 'string')) {
+          throw new Error('Invalid server config');
         }
+        const mustReconnect = await updateServerConfig(config);
+        broadcastConfigUpdateToContentScripts(currentServerConfig());
 
-        // Auto-detect connection type from URI if not specified
-        let newType = config.connectionType as ConnectionType;
-        logger.debug(`Received connection type: ${config.connectionType}, parsed as: ${newType}`);
-        if (!newType) {
-          try {
-            const url = new URL(config.uri);
-            newType = (url.protocol === 'ws:' || url.protocol === 'wss:') ? 'websocket' : 'sse';
-          } catch {
-            newType = connectionType; // fallback to current type
-          }
-        }
-        logger.debug(`Updating server config to: ${config.uri} (${newType})`);
-        
-        // Update storage and background script state
-        await chrome.storage.local.set({ 
-          mcpServerUrl: config.uri,
-          mcpConnectionType: newType
-        });
-        updateServerConfig(config.uri, newType);
-        
-        // Broadcast config update immediately
-        broadcastConfigUpdateToContentScripts({ uri: config.uri, connectionType: newType });
-        
         // Reconnect without blocking the response; connectToServer broadcasts the outcome.
-        void connectToServer({ force: true });
+        if (mustReconnect) {
+          const revision = configRevision;
+          void connectToServer({ force: true }).then(outcome => {
+            // Do not leave the pages with the tools of the previous source.
+            if (!outcome.isConnected && revision === configRevision) broadcastToolsUpdateToContentScripts([]);
+          });
+        }
 
         result = { success: true };
         break;
@@ -621,7 +667,8 @@ async function broadcastToolsUpdateToContentScripts(mcpTools: any[]) {
   const broadcastMessage: BaseMessage & { payload: ToolUpdateBroadcast } = {
     type: 'mcp:tool-update',
     payload: {
-      tools
+      tools,
+      relayErrors: getRelayErrors()
     },
     origin: 'background',
     timestamp: Date.now()
@@ -643,13 +690,13 @@ async function broadcastToolsUpdateToContentScripts(mcpTools: any[]) {
  * 
  * @param config - The updated server configuration
  */
-function broadcastConfigUpdateToContentScripts(config: { uri: string; connectionType?: string }) {
-  logger.debug(`Broadcasting config update to content scripts: ${config.uri}`);
+function broadcastConfigUpdateToContentScripts(config: ServerConfig) {
+  logger.debug(`Broadcasting config update to content scripts: ${config.mode}`);
   
   const broadcastMessage: BaseMessage & { payload: ServerConfigUpdatedBroadcast } = {
     type: 'mcp:server-config-updated',
     payload: {
-      config: config as any // Type assertion due to partial config structure
+      config
     },
     origin: 'background',
     timestamp: Date.now()

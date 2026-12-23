@@ -31,7 +31,7 @@ All controls live in a native-styled **AIStudioEnhancer** section at the bottom 
 
 ## Running the MCP Proxy
 
-Start the local MCP proxy with your `config.json` before enabling MCP tools:
+Start the local MCP proxy with your `config.json` before enabling MCP tools (the command can also be copied from **Run settings → AIStudioEnhancer → MCP → Edit**):
 
 ```bash
 npx -y @srbhptl39/mcp-superassistant-proxy@latest --config ./config.json --outputTransport sse
@@ -54,6 +54,10 @@ npx -y @srbhptl39/mcp-superassistant-proxy@latest --config ./config.json --outpu
 </details>
 
 By default, the proxy listens on `http://localhost:3006/sse`. You can change the server URL and transport in the extension's **Options** page or via **Run settings → AIStudioEnhancer → MCP → Edit**.
+
+### Remote servers through an MCP relay
+
+Instead of a local proxy you can use remote MCP servers through a [GeminiMCPRelay](https://github.com/Kirillka999/GeminiMCPRelay) instance with the `POST /v1/mcp/call` endpoint. In **MCP → Edit** choose **MCP relay**, enter the relay's address (and an API key if it needs one), then add your servers: name, URL, type (HTTP or SSE) and optional headers. The relay sees these headers and every tool call, so use one you trust.
 
 ---
 

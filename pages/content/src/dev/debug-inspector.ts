@@ -254,7 +254,16 @@ async function handleCommand(action: string, params: Record<string, unknown> = {
         readyState: document.readyState,
         connection: {
           status: conn.status,
-          serverConfig: conn.serverConfig,
+          serverConfig: {
+            ...conn.serverConfig,
+            // No keys or header values here.
+            relay: {
+              url: conn.serverConfig.relay.url,
+              hasApiKey: Boolean(conn.serverConfig.relay.apiKey),
+              servers: conn.serverConfig.relay.servers.map(s => ({ ...s, headers: Object.keys(s.headers) })),
+            },
+          },
+          relayErrors: conn.relayErrors,
           error: conn.error,
         },
         tools: {

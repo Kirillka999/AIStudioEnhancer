@@ -3,6 +3,7 @@ import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
 import { useUIStore } from '../stores/ui.store';
 import type { ServerConfig, ConnectionStatus } from '../types/stores';
+import type { GetServerConfigResponse } from '../types/messages';
 import { createLogger } from '@extension/shared/lib/logger';
 import { META_TOOLS, runMetaTool } from './metaTools';
 
@@ -117,9 +118,10 @@ class McpClient {
 
         // Get server config
         try {
-          const config = await this.getServerConfig();
+          const { relayErrors, ...config } = await this.getServerConfig();
           useConnectionStore.getState().setServerConfig(config);
-          logMessage(`Initial server config loaded: ${JSON.stringify(config)}`);
+          useConnectionStore.getState().setRelayErrors(relayErrors);
+          logMessage('Initial server config loaded');
         } catch (configError) {
           logMessage(
             `Failed to get server config: ${configError instanceof Error ? configError.message : String(configError)}`,
@@ -133,7 +135,7 @@ class McpClient {
 
         // Get available tools to populate initial state (force refresh to ensure fresh data)
         try {
-          const tools = await this.getAvailableTools(true);
+          const tools = await this.getAvailableTools(useConnectionStore.getState().serverConfig.mode === 'local');
           logMessage(`Initial tools loaded: ${tools.length} tools`);
         } catch (toolsError) {
           logMessage(
@@ -203,6 +205,7 @@ class McpClient {
         const tools = Array.isArray(payload) ? payload : Array.isArray(payload?.tools) ? payload.tools : [];
         logMessage(`Received tool update: ${tools.length} tools`);
         this.handleToolUpdate(tools);
+        useConnectionStore.getState().setRelayErrors(payload?.relayErrors ?? {});
       } catch (error) {
         logMessage(`Error processing tool update: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -213,7 +216,6 @@ class McpClient {
       try {
         const { config } = message.payload ?? {};
         if (config) {
-          logMessage(`Received server config update: ${JSON.stringify(config)}`);
           this.handleServerConfigUpdate(config);
         } else {
           logMessage(`Warning: No config in server config update message`);
@@ -261,8 +263,9 @@ class McpClient {
       case 'connected':
         store.setConnected();
 
-        // Automatically fetch tools when connected
-        this.getAvailableTools(true)
+        // Automatically fetch tools when connected. The relay would ask every remote server again on each
+        // status message, so there the background's list is used; it sends every change by itself.
+        this.getAvailableTools(store.serverConfig.mode === 'local')
           .then(tools => {
             logMessage(`Auto-fetched ${tools.length} tools after connection`);
           })
@@ -477,7 +480,7 @@ class McpClient {
         'background',
         'mcp:get-tools',
         { forceRefresh },
-        { timeout: 10_000 },
+        { timeout: 20_000 }, // the relay may wait up to 15s for a slow server
       );
 
       // Validate and normalize tools
@@ -586,7 +589,7 @@ class McpClient {
   /**
    * Fetch current server configuration from background storage
    */
-  async getServerConfig(): Promise<ServerConfig> {
+  async getServerConfig(): Promise<GetServerConfigResponse> {
     if (!this.isInitialized) {
       throw new Error('McpClient not initialized');
     }
@@ -639,8 +642,6 @@ class McpClient {
     if (!this.isInitialized) {
       throw new Error('McpClient not initialized');
     }
-
-    logMessage(`Updating server config: ${JSON.stringify(config)}`);
 
     try {
       const response = await contextBridge.sendMessage(

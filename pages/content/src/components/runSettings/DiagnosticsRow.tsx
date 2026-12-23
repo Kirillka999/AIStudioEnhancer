@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { health } from '../../aistudio/health';
+import { copyText } from '../../utils/copy-text';
 
 const REFRESH_MS = 3000;
 
@@ -36,20 +37,7 @@ export const DiagnosticsRow: React.FC<DiagnosticsRowProps> = ({ onlyWhenFailing 
   }, []);
 
   const copyReport = async () => {
-    const report = health.buildReport();
-    try {
-      await navigator.clipboard.writeText(report);
-    } catch {
-      // Clipboard can be unavailable without a user-activation context; fall back to a hidden textarea.
-      const ta = document.createElement('textarea');
-      ta.value = report;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
+    await copyText(health.buildReport());
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
     setCounts(countProblems());

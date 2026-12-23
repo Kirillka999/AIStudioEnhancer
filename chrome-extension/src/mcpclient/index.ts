@@ -199,6 +199,10 @@ export async function forceReconnectToMcpServer(uri: string, transportType?: imp
   await client.connect({ uri, type });
 }
 
+export async function disconnectFromMcpServer(): Promise<void> {
+  await globalClient?.disconnect();
+}
+
 export async function runWithBackwardsCompatibility(uri: string, transportType?: import('./types/plugin.js').TransportType): Promise<void> {
   const client = await getGlobalClient();
   const type = transportType || detectTransportType(uri);
