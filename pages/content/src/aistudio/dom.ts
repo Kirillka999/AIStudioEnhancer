@@ -271,3 +271,19 @@ export const QUOTE_DISALLOWED_ANCESTORS = [
 
 /** Chat pages are `/prompts/<id>` and `/prompts/new_chat`; probes for chat UI only apply there. */
 export const isOnChatPage = (): boolean => /\/prompts\//.test(window.location.pathname);
+
+// ---------------------------------------------------------------------------------------------------------
+// Theme
+// ---------------------------------------------------------------------------------------------------------
+
+/** The theme class AI Studio keeps on <body>, or null before the app has set it. */
+export function getThemeClass(): 'dark-theme' | 'light-theme' | null {
+  if (document.body?.classList.contains('dark-theme')) return 'dark-theme';
+  if (document.body?.classList.contains('light-theme')) return 'light-theme';
+  return null;
+}
+
+export function isDarkTheme(): boolean {
+  const themeClass = getThemeClass();
+  return themeClass ? themeClass === 'dark-theme' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+}

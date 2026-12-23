@@ -44,7 +44,9 @@ function setAngularTextareaValue(textarea: HTMLTextAreaElement, value: string): 
   } else {
     textarea.value = value;
   }
-  textarea.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
+  textarea.dispatchEvent(
+    new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }),
+  );
   textarea.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
@@ -75,11 +77,20 @@ function isPlaceholderNoTools(text: string): boolean {
   return !trimmed || trimmed.startsWith('# No tools available');
 }
 
+/** The System Instructions card, once it shows `text` (or the empty state when there is none). */
+function findCardShowing(text: string): HTMLElement | null {
+  const card = getSystemInstructionsCard();
+  const squash = (s: string) => s.replace(/\s+/g, '');
+  const shown = squash(card?.textContent ?? '');
+  return card && (text ? shown.includes(squash(text)) : !shown.includes(squash(START_MARKER))) ? card : null;
+}
+
 export class SystemInstructionsService {
   private static instance: SystemInstructionsService | null = null;
   private isInitialized = false;
   private syncChain: Promise<boolean> = Promise.resolve(true);
-  private lastSyncedSignatureByUrl = new Map<string, string>();
+  /** Chat URL -> the MCP instructions known to be saved there. */
+  private lastSyncedByUrl = new Map<string, string>();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeUI: (() => void) | null = null;
   private unsubscribeTools: (() => void) | null = null;
@@ -160,14 +171,14 @@ export class SystemInstructionsService {
     });
 
     this.navigationUnsubscribers = [
-      // Google Drive's first autosave of `new_chat` keeps the same chat: carry the synced signature over.
+      // Google Drive's first autosave of `new_chat` keeps the same chat: its instructions are still in place.
       chatNavigation.onAutosave((prevUrl, url) => {
-        const prevSig = this.lastSyncedSignatureByUrl.get(prevUrl);
-        if (prevSig) this.lastSyncedSignatureByUrl.set(url, prevSig);
+        const synced = this.lastSyncedByUrl.get(prevUrl);
+        if (synced !== undefined) this.lastSyncedByUrl.set(url, synced);
       }),
       // A different chat has its own System Instructions: re-sync once it has mounted.
       chatNavigation.onChatChange((_prevUrl, url) => {
-        this.lastSyncedSignatureByUrl.delete(url);
+        this.lastSyncedByUrl.delete(url);
         this.scheduleAutoSync(1000);
       }),
     ];
@@ -211,18 +222,16 @@ export class SystemInstructionsService {
     const effective = mcpEnabled && !isPlaceholderNoTools(rawInstructions) ? rawInstructions.trim() : '';
 
     // Avoid opening the dialog on initial page load if MCP has no tools yet and we never synced anything
-    const urlKey = window.location.href;
-    const prevSynced = this.lastSyncedSignatureByUrl.get(urlKey);
+    const prevSynced = this.lastSyncedByUrl.get(window.location.href);
     if (!force && !effective && !prevSynced) {
       return true;
     }
 
-    const signature = `${mcpEnabled ? '1' : '0'}:${effective.length}:${effective.slice(0, 64)}:${effective.slice(-64)}`;
-    if (!force && prevSynced === signature) {
+    if (!force && prevSynced === effective) {
       return true;
     }
 
-    return this.enqueueSync(effective, urlKey, signature);
+    return this.enqueueSync(effective);
   }
 
   /**
@@ -232,15 +241,11 @@ export class SystemInstructionsService {
     const text = overrideInstructions !== undefined ? overrideInstructions : this.getCurrentInstructions();
     const effective = !isPlaceholderNoTools(text) ? text.trim() : '';
     if (!effective) return false;
-    const urlKey = window.location.href;
-    const signature = `1:${effective.length}:${effective.slice(0, 64)}:${effective.slice(-64)}`;
-    return this.enqueueSync(effective, urlKey, signature);
+    return this.enqueueSync(effective);
   }
 
-  private enqueueSync(effectiveInstructions: string, urlKey: string, signature: string): Promise<boolean> {
-    this.syncChain = this.syncChain
-      .catch(() => false)
-      .then(() => this.performDomSync(effectiveInstructions, urlKey, signature));
+  private enqueueSync(effectiveInstructions: string): Promise<boolean> {
+    this.syncChain = this.syncChain.catch(() => false).then(() => this.performDomSync(effectiveInstructions));
     return this.syncChain;
   }
 
@@ -262,7 +267,7 @@ export class SystemInstructionsService {
     }
   }
 
-  private async performDomSync(effectiveInstructions: string, urlKey: string, signature: string): Promise<boolean> {
+  private async performDomSync(effectiveInstructions: string): Promise<boolean> {
     // Preserve user focus (e.g. if user is typing in our isolated composer)
     const prevActive = document.activeElement as HTMLElement | null;
 
@@ -319,26 +324,43 @@ export class SystemInstructionsService {
         return false;
       }
 
+      const chatUrl = window.location.href;
       const currentVal = sysTa.value || '';
       const nextVal = mergeMcpBlock(currentVal, effectiveInstructions || null);
 
       if (nextVal !== currentVal) {
         setAngularTextareaValue(sysTa, nextVal);
-        await sleep(160);
         logger.debug(`Updated AI Studio System Instructions (${nextVal.length} chars)`);
       }
 
-      this.lastSyncedSignatureByUrl.set(urlKey, signature);
-      health.report('system-instructions-sync', 'ok', 'Last sync succeeded');
-
+      let closedDialog = true;
       if (openedDialog) {
         const closeBtn = getDialogCloseButton();
         if (closeBtn) {
           closeBtn.click();
           await this.waitForElementGone(getSystemInstructionsTextarea, 900);
         } else {
-          health.report('system-instructions-sync', 'warn', 'Synced, but could not find the dialog close button');
+          closedDialog = false;
         }
+      }
+
+      // The card shows what is stored for this chat. Text that was already there needs no check.
+      const saved =
+        nextVal === currentVal || (await this.waitForElement(() => findCardShowing(nextVal), 1000)) !== null;
+      if (saved) {
+        this.lastSyncedByUrl.set(chatUrl, effectiveInstructions);
+        health.report(
+          'system-instructions-sync',
+          closedDialog ? 'ok' : 'warn',
+          closedDialog ? 'Last sync succeeded' : 'Synced, but could not find the dialog close button',
+        );
+      } else {
+        health.report(
+          'system-instructions-sync',
+          'fail',
+          'Wrote the System Instructions, but their card in Run settings does not show the new text',
+          htmlSnippet(getSystemInstructionsCard()),
+        );
       }
 
       if (openedRightPanel) {
@@ -347,7 +369,7 @@ export class SystemInstructionsService {
         else logger.warn('Could not find the button to close the Run settings panel after syncing');
       }
 
-      return true;
+      return saved;
     } catch (error) {
       logger.error('Failed to sync System Instructions:', error);
       return false;

@@ -1,125 +1,11 @@
 import { CONFIG } from '../core/config';
-import { debounce } from '../utils/index';
-import { renderFunctionCall, renderedFunctionBlocks, processedElements } from '../renderer/index';
-import {
-  monitorNode,
-  streamingObservers,
-  updateQueue,
-  streamingLastUpdated,
-  startProgressiveUpdates,
-} from './streamObserver';
-import { streamingContentLengths } from '../parser/index';
-import {
-  preExistingIncompleteBlocks,
-  startStalledStreamDetection,
-  stopStalledStreamDetection,
-} from './stalledStreamHandler';
+import { renderFunctionCall, processedElements } from '../renderer/index';
+import { monitorNode, releaseRemovedBlocks } from './streamObserver';
 import { createLogger } from '@extension/shared/lib/logger';
 
-// State for processing and observers
-let isProcessing = false;
 let functionCallObserver: MutationObserver | null = null;
-let updateThrottleTimer: ReturnType<typeof setTimeout> | null = null;
 
 const logger = createLogger('MutationObserver');
-
-// Extend window type
-declare global {
-  interface Window {
-    _isProcessing?: boolean;
-    _updateQueue?: Map<string, HTMLElement>;
-    _stalledStreams?: Set<string>;
-    _stalledStreamRetryCount?: Map<string, number>;
-    _processUpdateQueue?: () => void;
-    preExistingIncompleteBlocks?: Set<string>;
-  }
-}
-
-/**
- * Process queued updates with stabilization for smoothness
- */
-export const processUpdateQueue = (): void => {
-  const validUpdates = new Map<string, HTMLElement>();
-  updateQueue.forEach((node, blockId) => {
-    if (document.body.contains(node)) {
-      validUpdates.set(blockId, node);
-      // Update the last updated timestamp
-      streamingLastUpdated.set(blockId, Date.now());
-      // If previously marked as stalled, remove that marker
-      if (window._stalledStreams && window._stalledStreams.has(blockId)) {
-        window._stalledStreams.delete(blockId);
-        const stalledIndicator = document.querySelector(`.stalled-indicator[data-stalled-for="${blockId}"]`);
-        if (stalledIndicator) stalledIndicator.remove();
-      }
-    } else {
-      if (CONFIG.debug) logger.debug(`Node for block ${blockId} removed, skipping update and cleaning up.`);
-      const observer = streamingObservers.get(blockId);
-      if (observer) {
-        observer.disconnect();
-        streamingObservers.delete(blockId);
-      }
-      renderedFunctionBlocks.delete(blockId);
-      // Also drop per-segment cards (multi-call blocks render blockId-s1, blockId-s2, …).
-      Array.from(renderedFunctionBlocks.keys())
-        .filter(k => k.startsWith(`${blockId}-s`))
-        .forEach(k => renderedFunctionBlocks.delete(k));
-      streamingLastUpdated.delete(blockId);
-      if (window._stalledStreams) window._stalledStreams.delete(blockId);
-      // Clean up keys starting with blockId- from streamingContentLengths
-      Array.from(streamingContentLengths.keys())
-        .filter(key => key.startsWith(`${blockId}-`))
-        .forEach(key => streamingContentLengths.delete(key));
-    }
-  });
-
-  if (validUpdates.size === 0) {
-    updateQueue.clear();
-    if (isProcessing) {
-      isProcessing = false;
-      window._isProcessing = false;
-    }
-    return;
-  }
-
-  updateQueue.clear();
-  validUpdates.forEach((node, blockId) => updateQueue.set(blockId, node));
-
-  if (isProcessing) return;
-  isProcessing = true;
-  window._isProcessing = true;
-
-  try {
-    updateQueue.forEach((node, blockId) => {
-      if (CONFIG.debug) logger.debug(`Processing update for block: ${blockId}`);
-      renderFunctionCall(node as HTMLPreElement, { current: isProcessing });
-    });
-
-    updateQueue.clear();
-
-    const hasLargeStreaming = Array.from(streamingContentLengths.values()).some(
-      length => length > CONFIG.largeContentThreshold,
-    );
-
-    if (hasLargeStreaming) {
-      startProgressiveUpdates();
-    }
-  } catch (e) {
-    logger.error('Error processing update queue:', e);
-  } finally {
-    isProcessing = false;
-    window._isProcessing = false;
-  }
-};
-
-// Expose shared state to window
-if (typeof window !== 'undefined') {
-  window._isProcessing = isProcessing;
-  window._updateQueue = updateQueue;
-  window._stalledStreams = window._stalledStreams || new Set<string>();
-  window._stalledStreamRetryCount = window._stalledStreamRetryCount || new Map<string, number>();
-  window.preExistingIncompleteBlocks = preExistingIncompleteBlocks;
-  window._processUpdateQueue = processUpdateQueue;
-}
 
 /**
  * Process all function calls in the document
@@ -137,6 +23,7 @@ const nonToolText = new WeakMap<Element, string>();
  */
 export const checkForUnprocessedFunctionCalls = (): number => {
   let processedCount = 0;
+  releaseRemovedBlocks();
 
   // If the host re-renders a code block (replacing its element), the old card is left with no source;
   // the new node gets its own card below, so drop cards whose source is gone. Multi-call cards use `${blockId}-s${i}`.
@@ -166,11 +53,9 @@ export const checkForUnprocessedFunctionCalls = (): number => {
       const text = element.textContent ?? '';
       if (nonToolText.get(element) === text) continue;
 
-      const blockId =
-        element.getAttribute('data-block-id') || `block-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-      const result = renderFunctionCall(element as HTMLPreElement, { current: false });
-      if (result) {
+      const result = renderFunctionCall(element as HTMLPreElement);
+      const blockId = element.getAttribute('data-block-id'); // assigned by renderFunctionCall
+      if (result && blockId) {
         processedCount++;
         monitorNode(element, blockId);
       } else if (!processedElements.has(element)) {
@@ -196,24 +81,10 @@ const hasCallPattern = (text: string, allowArray = false): boolean =>
 export const startDirectMonitoring = (): void => {
   if (!CONFIG.enableDirectMonitoring) return;
 
-  // Start with a clean slate
   stopDirectMonitoring();
 
   // Process any existing function calls
   processFunctionCalls();
-
-  // Set up stalled stream detection
-  startStalledStreamDetection();
-
-  // Define a function to observe DOM changes and process new function calls
-  const handleDomChanges = debounce(() => {
-    if (!isProcessing) {
-      const processedCount = checkForUnprocessedFunctionCalls();
-      if (processedCount > 0 && CONFIG.debug) {
-        logger.debug(`Processed ${processedCount} new function blocks`);
-      }
-    }
-  }, CONFIG.updateThrottle);
 
   // Create a mutation observer to watch for changes to the DOM
   functionCallObserver = new MutationObserver(mutations => {
@@ -272,8 +143,7 @@ export const startDirectMonitoring = (): void => {
       // MutationObserver callbacks run before the next paint: rendering here (not after a
       // debounce) swaps raw call text for the card before it is ever painted. Already-rendered
       // blocks are skipped above, so this only scans until a new block gets its card.
-      if (!isProcessing) checkForUnprocessedFunctionCalls();
-      else handleDomChanges();
+      checkForUnprocessedFunctionCalls();
     }
   });
 
@@ -296,19 +166,6 @@ export const stopDirectMonitoring = (): void => {
     functionCallObserver.disconnect();
     functionCallObserver = null;
   }
-
-  // Disconnect all streaming observers
-  streamingObservers.forEach(observer => observer.disconnect());
-  streamingObservers.clear();
-
-  // Clear the streaming update timer
-  if (updateThrottleTimer) {
-    clearTimeout(updateThrottleTimer);
-    updateThrottleTimer = null;
-  }
-
-  // Stop stalled stream detection
-  stopStalledStreamDetection();
 
   if (CONFIG.debug) logger.debug('Direct monitoring stopped for function calls');
 };

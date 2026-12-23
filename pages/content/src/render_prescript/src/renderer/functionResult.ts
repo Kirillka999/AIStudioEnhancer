@@ -1,5 +1,5 @@
 import { CONFIG } from '../core/config';
-import { applyThemeClass, isDarkTheme } from '../utils/themeDetector';
+import { applyThemeClass } from '../utils/themeDetector';
 import { createLogger } from '@extension/shared/lib/logger';
 
 // State management for rendered elements
@@ -171,15 +171,7 @@ const createThemedContainer = (className: string, blockId: string): HTMLDivEleme
   container.style.width = '100%';
   container.style.boxSizing = 'border-box';
 
-  // Apply theme class
-  if (CONFIG.useHostTheme) {
-    applyThemeClass(container);
-    if (isDarkTheme()) {
-      container.classList.add('theme-dark');
-    } else {
-      container.classList.add('theme-light');
-    }
-  }
+  applyThemeClass(container);
 
   return container;
 };
@@ -379,7 +371,12 @@ export const renderFunctionResult = (block: HTMLElement, isProcessingRef: { curr
     let content = block.textContent || '';
 
     // Check if it contains AIStudioEnhancer system message tags
-    if (content.includes('<SYSTEM>') || content.includes('</SYSTEM>') || content.includes('<system>') || content.includes('</system>')) {
+    if (
+      content.includes('<SYSTEM>') ||
+      content.includes('</SYSTEM>') ||
+      content.includes('<system>') ||
+      content.includes('</system>')
+    ) {
       // Extract content between SYSTEM tags
       const systemMatch = content;
       if (systemMatch) {
@@ -397,13 +394,10 @@ export const renderFunctionResult = (block: HTMLElement, isProcessingRef: { curr
     // Generate a unique ID for this block
     const blockId = `result-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
     block.setAttribute('data-block-id', blockId);
-    
 
     // Parse every function result in the message (a single combined message may carry several)
     try {
-      const matches = Array.from(
-        content.matchAll(/<function_result([^>]*)>([\s\S]*?)<\/function_result>/g),
-      );
+      const matches = Array.from(content.matchAll(/<function_result([^>]*)>([\s\S]*?)<\/function_result>/g));
 
       const entries =
         matches.length > 0

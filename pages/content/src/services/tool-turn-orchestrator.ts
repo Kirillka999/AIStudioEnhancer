@@ -6,9 +6,8 @@
  * Lifecycle:
  * 1. Snapshots pre-existing `ms-chat-turn` IDs on load and SPA navigation so historical
  *    tool calls in loaded chats never re-execute.
- * 2. Watches Google AI Studio's generation state (`composerBridge.isModelGenerating()`).
- * 3. When generation transitions from active -> idle and the latest non-thought Model
- *    turn finishes rendering:
+ * 2. Follows each reply by its GenerateContent request (`networkResponseStore`) and AI Studio's Run/Stop button.
+ * 3. When the request has ended and AI Studio is idle, for the latest non-thought Model turn:
  *    - Collects every completed `.function-block` card inside that turn (ignoring
  *      `.thought-activity-host` thought blocks and user turns).
  *    - If there are NO tool calls, flushes any queued user message via `composerBridge`.
@@ -27,9 +26,15 @@ import { mcpClient } from '../core/mcp-client';
 import { useUIStore } from '../stores/ui.store';
 import { useConnectionStore } from '../stores/connection.store';
 import { composerBridge, type TurnIssue } from './composer-bridge';
-import { networkResponseStore, type NetworkExtractedToolCall } from './network-response-store';
+import {
+  networkResponseStore,
+  type CapturedGenerateResponse,
+  type NetworkExtractedToolCall,
+} from './network-response-store';
+import { mergeToolCalls } from './merge-tool-calls';
 import {
   getChatTurns,
+  getEnclosingTurn,
   getLatestNonThoughtTurn,
   getTurnRole,
   isInThoughtTurn,
@@ -42,6 +47,7 @@ import {
   processFunctionCalls,
   setCardExecutionState,
   setCardExecutionResult,
+  setCardInterrupted,
   type RenderedFunctionCallMeta,
 } from '../render_prescript/src/index';
 
@@ -88,6 +94,10 @@ const RETRY_WHILE_CONNECTED_MS = 15_000;
 
 const SEND_ATTEMPTS = 3;
 const SEND_RETRY_DELAY_MS = 1500;
+/** Upper bound for a reply to start after a send, for when no request was observed. */
+const REPLY_START_TIMEOUT_MS = 8000;
+/** How long a complete response may wait for AI Studio to add its turn to the page. */
+const TURN_RENDER_TIMEOUT_MS = 5000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -125,6 +135,15 @@ function formatToolError(err: unknown): string {
   return raw;
 }
 
+/** Tool-call cards of a turn, in order (result and system-message cards share the same base class). */
+function getCallCards(turn: HTMLElement): HTMLElement[] {
+  return Array.from(
+    turn.querySelectorAll<HTMLElement>(
+      '.function-block:not(.system-message-container):not(.function-result-container)',
+    ),
+  );
+}
+
 export class ToolTurnOrchestrator {
   private static instance: ToolTurnOrchestrator | null = null;
 
@@ -133,6 +152,8 @@ export class ToolTurnOrchestrator {
   private pendingVirtualizedTurnId: string | null = null;
   private deferredCardResults = new Map<string, DeferredCardResult[]>();
   private wasGenerating = false;
+  /** Incremented on every chat switch, so a pending wait can tell that its chat is gone. */
+  private chatEpoch = 0;
   /** When the prompt that produced the turn currently being generated was submitted. */
   private lastPromptSubmittedAt = 0;
   /** True while tool results are being sent (including the pauses between retries). */
@@ -143,6 +164,8 @@ export class ToolTurnOrchestrator {
   /** turnId -> when its tool calls first failed to reach the MCP server (for the wait deadline). */
   private serverWaitSince = new Map<string, number>();
   private isSettlingTurn = false;
+  /** The last reply, which AI Studio may still be typing out, and how many calls it started and completed. */
+  private typedReply: { turnId: string; startedCalls: number; completeCalls: number } | null = null;
   private awaitingGenerationUntil = 0;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private observerThrottleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -189,6 +212,7 @@ export class ToolTurnOrchestrator {
     this.navigationUnsubscribers = [
       chatNavigation.addBusyProvider(() => this.isRunningTools() || composerBridge.isModelGenerating()),
       chatNavigation.onChatChange(() => this.handleNavigation()),
+      networkResponseStore.onRequestChange(() => this.handleRequestChange()),
     ];
 
     composerBridge.setToolsRunningProvider(() => this.isRunningTools());
@@ -201,8 +225,10 @@ export class ToolTurnOrchestrator {
       this.lastPromptSubmittedAt = detail?.submittedAt ?? Date.now();
       // Any successful submit (tool results or a new user message) supersedes a pending issue.
       composerBridge.clearTurnIssue();
-      // Wait for AI Studio to transition Run -> Stop before treating idle as turn-complete
-      this.awaitingGenerationUntil = Date.now() + (detail?.isSystem ? 8000 : 4000);
+      // Normally the request has started by now. If not (or the response tap is broken), stay busy until it does.
+      if (!networkResponseStore.hasRequestStartedSince(this.lastPromptSubmittedAt)) {
+        this.awaitingGenerationUntil = Date.now() + REPLY_START_TIMEOUT_MS;
+      }
       if (this.settleTimer) {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
@@ -295,6 +321,10 @@ export class ToolTurnOrchestrator {
   }
 
   private handleNavigation(): void {
+    this.chatEpoch += 1;
+    // Responses to requests of the previous chat must not be taken for replies in this one.
+    this.lastPromptSubmittedAt = Date.now();
+    this.typedReply = null;
     logger.debug('Detected URL navigation — resetting orchestrator state and snapshotting turns');
     this.cancelActiveBatch();
     composerBridge.clearTurnIssue();
@@ -335,6 +365,45 @@ export class ToolTurnOrchestrator {
     logger.debug(`Snapshotted ${turns.length} pre-existing turns`);
   }
 
+  private isReplyInFlight(): boolean {
+    return networkResponseStore.isRequestInFlightSince(this.lastPromptSubmittedAt);
+  }
+
+  private markReplyStarted(): void {
+    this.wasGenerating = true;
+    this.awaitingGenerationUntil = 0;
+    this.pendingVirtualizedTurnId = null;
+    this.typedReply = null;
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+  }
+
+  /** The tap reports every request, so a reply too quick for the button to be seen changing is not missed. */
+  private handleRequestChange(): void {
+    if (this.isReplyInFlight()) this.markReplyStarted();
+    this.checkGenerationState();
+  }
+
+  /** Cards whose reply ended before their call did: stop showing them as loading. */
+  private markInterruptedCards(): void {
+    document.querySelectorAll<HTMLElement>('.function-block.function-loading').forEach(card => {
+      const turn = getEnclosingTurn(card);
+      const reply = this.typedReply;
+      if (turn && reply && turn.id === reply.turnId) {
+        // The page may still be typing this reply out: only the call it was cut off in will never complete.
+        const cards = getCallCards(turn);
+        const isCutOff =
+          reply.startedCalls > reply.completeCalls &&
+          cards.length === reply.startedCalls &&
+          cards[cards.length - 1] === card;
+        if (!isCutOff) return;
+      }
+      setCardInterrupted(card);
+    });
+  }
+
   private checkGenerationState(): void {
     const generating = composerBridge.isModelGenerating();
 
@@ -343,15 +412,13 @@ export class ToolTurnOrchestrator {
     }
 
     if (generating) {
-      this.wasGenerating = true;
-      this.awaitingGenerationUntil = 0;
-      if (this.pendingVirtualizedTurnId) {
-        this.pendingVirtualizedTurnId = null;
-      }
-      if (this.settleTimer) {
-        clearTimeout(this.settleTimer);
-        this.settleTimer = null;
-      }
+      this.markReplyStarted();
+      composerBridge.syncRunButtonPresentation();
+      return;
+    }
+
+    // The button can lag behind the request, and a send is finished before its reply is looked at.
+    if (this.isReplyInFlight() || composerBridge.isSendingMessage()) {
       composerBridge.syncRunButtonPresentation();
       return;
     }
@@ -375,7 +442,16 @@ export class ToolTurnOrchestrator {
       }
     }
 
-    if (this.wasGenerating && !generating && !this.settleTimer && !this.isSettlingTurn) {
+    if (!this.wasGenerating && !this.isSettlingTurn) this.markInterruptedCards();
+
+    if (this.wasGenerating && !this.settleTimer && !this.isSettlingTurn) {
+      if (networkResponseStore.hasRequestStartedSince(this.lastPromptSubmittedAt)) {
+        // The request is known to have ended, and AI Studio is idle again.
+        this.wasGenerating = false;
+        void this.onModelTurnCompleted();
+        return;
+      }
+      // Only the button to go by: make sure it is not just flickering.
       this.settleTimer = setTimeout(() => {
         this.settleTimer = null;
         if (composerBridge.isModelGenerating()) {
@@ -394,6 +470,7 @@ export class ToolTurnOrchestrator {
     return getTurnRole(turn) === 'Model';
   }
 
+  /** Only used without a network capture: give cards that are still streaming a moment to complete. */
   private async waitForTurnRenderSettle(turn: HTMLElement): Promise<void> {
     // Force renderer to pick up any completed jsonl blocks immediately
     try {
@@ -416,9 +493,7 @@ export class ToolTurnOrchestrator {
   }
 
   private collectToolCallsFromTurn(turn: HTMLElement): CollectedToolCall[] {
-    const blocks = Array.from(turn.querySelectorAll<HTMLElement>('.function-block')).filter(block => {
-      if (block.classList.contains('system-message-container')) return false;
-      if (block.classList.contains('function-result-container')) return false;
+    const blocks = getCallCards(turn).filter(block => {
       if (isInUserTurn(block)) return false;
       if (isInThoughtTurn(block)) return false;
       return Boolean(block._mcpCallMeta && block._mcpCallMeta.functionName);
@@ -479,25 +554,20 @@ export class ToolTurnOrchestrator {
         /* ignore */
       }
 
-      const blocks = Array.from(turnEl.querySelectorAll<HTMLElement>('.function-block')).filter(
-        b => !b.classList.contains('system-message-container') && !b.classList.contains('function-result-container'),
-      );
+      const blocks = getCallCards(turnEl);
       if (blocks.length === 0) continue;
 
-      let matched = 0;
-      for (const res of results) {
+      // Cards may appear one by one while the reply is still being typed out: keep the rest for later.
+      const remaining = results.filter(res => {
         const card = blocks.find(
           b => b.dataset.mcpFunctionName === res.functionName && b.dataset.mcpCallId === res.callId,
         );
-        if (card) {
-          setCardExecutionResult(card, res.ok, res.rawResult, res.durationMs);
-          matched += 1;
-        }
-      }
+        if (card) setCardExecutionResult(card, res.ok, res.rawResult, res.durationMs);
+        return !card;
+      });
 
-      if (matched > 0) {
-        this.deferredCardResults.delete(turnId);
-      }
+      if (remaining.length === 0) this.deferredCardResults.delete(turnId);
+      else this.deferredCardResults.set(turnId, remaining);
     }
   }
 
@@ -511,6 +581,11 @@ export class ToolTurnOrchestrator {
     try {
       const lastTurn = getLatestNonThoughtTurn();
       if (!lastTurn || !this.isModelTurn(lastTurn)) {
+        const captured = networkResponseStore.peekCapturedSince(this.lastPromptSubmittedAt);
+        if (captured?.extractedText && Date.now() - captured.ts < TURN_RENDER_TIMEOUT_MS) {
+          this.wasGenerating = true; // the reply is here but its turn is not on the page yet: check again
+          return;
+        }
         // Never flush queued user messages when the latest turn is still a User turn
         // (e.g. a `<function_result>` waiting for Gemini's next turn).
         logger.debug('Latest turn is not a non-thought Model turn; skipping queue flush');
@@ -521,6 +596,7 @@ export class ToolTurnOrchestrator {
 
       const turnId = lastTurn.id || `turn-anon-${Date.now()}`;
       if (this.processedTurnIds.has(turnId)) {
+        networkResponseStore.takeCapturedSince(this.lastPromptSubmittedAt); // must not be taken for a later turn's
         logger.debug(`Turn ${turnId} already processed; skipping queue flush`);
         this.isSettlingTurn = false;
         composerBridge.syncRunButtonPresentation();
@@ -564,7 +640,17 @@ export class ToolTurnOrchestrator {
         return;
       }
 
-      await this.waitForTurnRenderSettle(lastTurn);
+      // Consumed even if unused, so a later turn can never pick up this turn's response.
+      const captured = networkResponseStore.takeCapturedSince(this.lastPromptSubmittedAt);
+      this.typedReply = captured && {
+        turnId,
+        startedCalls: captured.startedCallCount,
+        completeCalls: captured.toolCalls.length,
+      };
+      // The capture is complete, so there is no need to wait for AI Studio's typing animation: calls whose
+      // cards are not rendered yet run from it, and the cards get their results once they appear.
+      if (captured) processFunctionCalls();
+      else await this.waitForTurnRenderSettle(lastTurn);
 
       // Re-check if user stopped or started a new generation while settling
       if (composerBridge.isModelGenerating()) {
@@ -572,8 +658,9 @@ export class ToolTurnOrchestrator {
         return;
       }
 
-      const calls = this.collectToolCallsFromTurn(lastTurn);
-      this.checkResponseTap(lastTurn, calls.length);
+      const domCalls = this.collectToolCallsFromTurn(lastTurn);
+      this.checkResponseTap(lastTurn, domCalls.length, captured);
+      const calls = mergeToolCalls(domCalls, this.buildCallsFromNetwork(captured?.toolCalls ?? []));
       this.processedTurnIds.add(turnId);
 
       const mcpEnabled = useUIStore.getState().mcpEnabled;
@@ -728,28 +815,24 @@ export class ToolTurnOrchestrator {
       .map(r => `<function_result call_id="${r.callId}">\n${r.output}\n</function_result>`)
       .join('\n\n');
 
-    // Hold busy state across the handoff until Gemini starts generating the follow-up turn
-    this.awaitingGenerationUntil = Date.now() + 8000;
+    this.deliveringBatch = batch;
+    // Sets isDeliveringResults, which keeps the busy state until the send is over; from then on
+    // `mcp:prompt-submitted` and the request itself do.
+    const sending = this.sendToolResults(combinedMessage, () => batch.cancelled);
     this.activeBatch = null;
     composerBridge.syncRunButtonPresentation();
-
-    this.deliveringBatch = batch;
-    const sent = await this.sendToolResults(combinedMessage, () => batch.cancelled);
+    const sent = await sending;
     if (this.deliveringBatch === batch) this.deliveringBatch = null;
     if (batch.cancelled) {
-      this.awaitingGenerationUntil = 0;
       composerBridge.syncRunButtonPresentation();
       return;
     }
 
     if (!sent) {
-      this.awaitingGenerationUntil = 0;
       composerBridge.syncRunButtonPresentation();
       logger.error(`Failed to auto-send combined tool results for turn ${turnId}`);
       this.reportUndeliveredResults(combinedMessage, orderedResults.length);
     } else {
-      // Refresh handoff window after send completes so queued messages never race ahead of Gemini
-      this.awaitingGenerationUntil = Date.now() + 8000;
       composerBridge.syncRunButtonPresentation();
       logger.debug(`Auto-sent combined tool results (${orderedResults.length} call(s)) for turn ${turnId}`);
     }
@@ -759,10 +842,9 @@ export class ToolTurnOrchestrator {
    * Cross-check the network capture against a reply that is visible in the DOM. The capture is what
    * runs tool calls for off-screen replies, so a mismatch here predicts failures there.
    */
-  private checkResponseTap(turn: HTMLElement, domCallCount: number): void {
+  private checkResponseTap(turn: HTMLElement, domCallCount: number, captured: CapturedGenerateResponse | null): void {
     if (this.lastPromptSubmittedAt === 0) return; // reply not produced by a send we observed
-    const captured = networkResponseStore.getLastCaptured();
-    if (!captured || captured.ts <= this.lastPromptSubmittedAt) {
+    if (!captured) {
       health.report(
         'response-tap',
         'warn',
@@ -780,30 +862,39 @@ export class ToolTurnOrchestrator {
       );
       return;
     }
-    if (captured.toolCalls.length !== domCallCount) {
+    // Fewer cards than captured calls is normal: the reply may still be typed out on the page.
+    if (captured.toolCalls.length < domCallCount) {
       health.report(
         'response-tap',
         'warn',
-        `Reply shows ${domCallCount} tool call(s) but ${captured.toolCalls.length} were parsed from the network response`,
+        `Reply shows ${domCallCount} tool call(s) but only ${captured.toolCalls.length} were parsed from the network response`,
         captured.rawPreview,
       );
       return;
     }
-    health.report('response-tap', 'ok', `Last reply: ${domCallCount} tool call(s) matched`);
+    health.report(
+      'response-tap',
+      'ok',
+      `Last reply: ${captured.toolCalls.length} tool call(s) captured, ${domCallCount} already rendered`,
+    );
   }
 
   /**
    * Send combined tool results, retrying a few times: the usual causes of failure (Run button still
    * disabled, AI Studio still finishing the previous generation) are transient.
    */
-  private async sendToolResults(message: string, isCancelled: () => boolean): Promise<boolean> {
+  private async sendToolResults(
+    message: string,
+    isCancelled: () => boolean,
+    attempts = SEND_ATTEMPTS,
+  ): Promise<boolean> {
     this.isDeliveringResults = true;
     try {
-      for (let attempt = 1; attempt <= SEND_ATTEMPTS; attempt++) {
+      for (let attempt = 1; attempt <= attempts; attempt++) {
         if (isCancelled()) return false;
         if (await composerBridge.sendSystemMessage(message)) return true;
-        if (attempt < SEND_ATTEMPTS) {
-          logger.warn(`Sending tool results failed (attempt ${attempt}/${SEND_ATTEMPTS}); retrying`);
+        if (attempt < attempts) {
+          logger.warn(`Sending tool results failed (attempt ${attempt}/${attempts}); retrying`);
           await sleep(SEND_RETRY_DELAY_MS);
         }
       }
@@ -821,12 +912,12 @@ export class ToolTurnOrchestrator {
         message: `Results of ${count} tool call(s) could not be sent to Gemini; retrying automatically.`,
         retryLabel: 'Send now',
         onRetry: async () => {
-          this.awaitingGenerationUntil = Date.now() + 8000;
+          const epoch = this.chatEpoch;
+          const sending = this.sendToolResults(message, () => epoch !== this.chatEpoch, 1);
           composerBridge.syncRunButtonPresentation();
-          if (await composerBridge.sendSystemMessage(message)) return;
-          this.awaitingGenerationUntil = 0;
+          const sent = await sending;
           composerBridge.syncRunButtonPresentation();
-          this.reportUndeliveredResults(message, count);
+          if (!sent && epoch === this.chatEpoch) this.reportUndeliveredResults(message, count);
         },
       },
       () => !composerBridge.isModelGenerating(),

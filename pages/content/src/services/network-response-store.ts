@@ -32,10 +32,14 @@ export interface NetworkExtractedToolCall {
 export interface CapturedGenerateResponse {
   url: string;
   ts: number;
+  /** When its request was sent: tells which prompt it answers. */
+  startedAt: number;
   rawLength: number;
   rawPreview: string;
   extractedText: string;
   toolCalls: NetworkExtractedToolCall[];
+  /** Calls the reply started, including one cut off before its function_call_end. */
+  startedCallCount: number;
 }
 
 /**
@@ -153,6 +157,10 @@ class NetworkResponseStore {
   private isInitialized = false;
   private lastCaptured: CapturedGenerateResponse | null = null;
   private consumedCapture: CapturedGenerateResponse | null = null;
+  /** Request id -> when it was sent. */
+  private requestsInFlight = new Map<number, number>();
+  private lastRequestStartedAt = 0;
+  private requestListeners = new Set<() => void>();
   private messageHandler: ((ev: MessageEvent) => void) | null = null;
 
   static getInstance(): NetworkResponseStore {
@@ -169,7 +177,20 @@ class NetworkResponseStore {
     this.messageHandler = (ev: MessageEvent) => {
       if (ev.source !== window || ev.origin !== window.location.origin) return;
       const data = ev.data;
-      if (!data || data.source !== SOURCE || data.type !== 'generate-content-complete') return;
+      if (!data || data.source !== SOURCE) return;
+      if (data.type === 'generate-content-start') {
+        const startedAt = typeof data.startedAt === 'number' ? data.startedAt : Date.now();
+        this.requestsInFlight.set(data.id, startedAt);
+        this.lastRequestStartedAt = Math.max(this.lastRequestStartedAt, startedAt);
+        this.notifyRequestListeners();
+        return;
+      }
+      if (data.type === 'generate-content-end') {
+        this.requestsInFlight.delete(data.id);
+        this.notifyRequestListeners();
+        return;
+      }
+      if (data.type !== 'generate-content-complete') return;
 
       const body = typeof data.body === 'string' ? data.body : '';
       const url = typeof data.url === 'string' ? data.url : '';
@@ -181,10 +202,12 @@ class NetworkResponseStore {
       this.lastCaptured = {
         url,
         ts,
+        startedAt: typeof data.startedAt === 'number' ? data.startedAt : ts,
         rawLength: body.length,
         rawPreview: body.slice(0, 1500),
         extractedText,
         toolCalls,
+        startedCallCount: (extractedText.match(/"type"\s*:\s*"function_call_start"/g) ?? []).length,
       };
 
       logger.debug(
@@ -201,24 +224,52 @@ class NetworkResponseStore {
       window.removeEventListener('message', this.messageHandler);
       this.messageHandler = null;
     }
+    this.requestsInFlight.clear();
+    this.notifyRequestListeners();
+    this.requestListeners.clear();
     this.isInitialized = false;
+  }
+
+  private notifyRequestListeners(): void {
+    Array.from(this.requestListeners).forEach(fn => fn());
+  }
+
+  /**
+   * Called whenever a GenerateContent request starts or ends. Failed and aborted requests end too, and a
+   * completed body is stored before its request ends.
+   */
+  public onRequestChange(fn: () => void): () => void {
+    this.requestListeners.add(fn);
+    return () => this.requestListeners.delete(fn);
+  }
+
+  public hasRequestStartedSince(ts: number): boolean {
+    return this.lastRequestStartedAt >= ts;
+  }
+
+  /** Requests sent before `ts` belong to an earlier prompt or another chat and are ignored. */
+  public isRequestInFlightSince(ts: number): boolean {
+    return Array.from(this.requestsInFlight.values()).some(startedAt => startedAt >= ts);
   }
 
   public getLastCaptured(): CapturedGenerateResponse | null {
     return this.lastCaptured;
   }
 
+  /** The latest response to a request sent at or after `sinceTs`, unless it has been consumed. */
+  public peekCapturedSince(sinceTs: number): CapturedGenerateResponse | null {
+    const captured = this.lastCaptured;
+    if (!captured || this.consumedCapture === captured || captured.startedAt < sinceTs) return null;
+    return captured;
+  }
+
   /**
-   * Consume the latest captured response, but only if it completed after `sinceTs` (the moment the
-   * prompt that produced the current turn was submitted) and has not been consumed before.
-   *
-   * Without this guard a missed capture of the current turn would hand back the *previous* turn's
-   * response, re-running its tool calls.
+   * Consume that response. `sinceTs` is when the prompt of the current turn was submitted: without it, a
+   * missed capture would hand back the *previous* turn's response and re-run its tool calls.
    */
   public takeCapturedSince(sinceTs: number): CapturedGenerateResponse | null {
-    const captured = this.lastCaptured;
-    if (!captured || this.consumedCapture === captured) return null;
-    if (captured.ts <= sinceTs) return null;
+    const captured = this.peekCapturedSince(sinceTs);
+    if (!captured) return null;
     this.consumedCapture = captured;
     return captured;
   }

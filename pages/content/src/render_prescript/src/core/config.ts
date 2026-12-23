@@ -36,20 +36,8 @@ export const DEFAULT_CONFIG: FunctionCallRendererConfig = {
   streamingContainerSelectors: ['.pre'],
   // Scoped to the user turn: bare 'ms-text-chunk' also matches assistant chunks.
   function_result_selector: [AISTUDIO.userTextChunk.sel],
-  updateThrottle: 25,
-  streamingMonitoringInterval: 100,
-  largeContentThreshold: Number.MAX_SAFE_INTEGER,
-  progressiveUpdateInterval: 250,
   maxContentPreviewLength: Number.MAX_SAFE_INTEGER,
-  usePositionFixed: false,
-  stabilizeTimeout: 500,
   debug: true,
-  // Theme detection
-  useHostTheme: true,
-  // Stalled stream detection - defaults
-  enableStalledStreamDetection: true,
-  stalledStreamTimeout: 3000, // 3 seconds before marking a stream as stalled
-  stalledStreamCheckInterval: 1000, // Check every 1 second
 };
 
 /**

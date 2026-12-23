@@ -681,12 +681,6 @@ const baseStyles = `
     contain: layout style;
   }
   
-  .stalled-indicator[data-pre-existing="true"] {
-    background-color: rgba(180, 180, 180, 0.1);
-    border: 1px solid rgba(180, 180, 180, 0.3);
-    color: #555;
-  }
-  
   /* Consolidated stalled indicator theme styles */
   .function-block.theme-light .stalled-indicator,
   .function-block:not(.theme-dark) .stalled-indicator {
@@ -701,35 +695,7 @@ const baseStyles = `
     color: var(--dark-warning);
   }
   
-  .stalled-message {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    font-family: var(--font-system);
-  }
-  
-  .stalled-message svg {
-    flex-shrink: 0;
-  }
-  
-  .stalled-retry-button {
-    margin-top: var(--spacing-sm);
-    padding: var(--spacing-xs) 10px;
-    background-color: rgba(255, 200, 0, 0.2);
-    border: 1px solid rgba(255, 200, 0, 0.4);
-    border-radius: var(--border-radius-sm);
-    cursor: pointer;
-    font-size: var(--spacing-md);
-    color: #664d00;
-    font-family: var(--font-system);
-    transition: background-color var(--transition-normal);
-  }
-  
-  .stalled-retry-button:hover {
-    background-color: rgba(255, 200, 0, 0.3);
-  }
-  
-  /* Virtual scrolling container optimizations */
+/* Virtual scrolling container optimizations */
   .virtual-viewport {
     contain: layout style paint;
     will-change: scroll-position;

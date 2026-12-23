@@ -6,24 +6,20 @@ import {
   checkForUnprocessedFunctionCalls,
   startDirectMonitoring,
   stopDirectMonitoring,
-  initializeObserver,
   processFunctionResults,
   checkForUnprocessedFunctionResults,
   startFunctionResultMonitoring,
   stopFunctionResultMonitoring,
   initializeFunctionResultObserver,
-  processUpdateQueue,
-  checkStalledStreams,
-  detectPreExistingIncompleteBlocks,
-  startStalledStreamDetection,
-  updateStalledStreamTimeoutConfig,
 } from './observer/index';
 import {
   setCardExecutionState,
   setCardExecutionResult,
+  setCardInterrupted,
   type CardExecutionState,
   type RenderedFunctionCallMeta,
 } from './renderer/index';
+import { startThemeMonitoring } from './utils/themeDetector';
 import { runStorageCleanup } from './mcpexecute/storage';
 import { createLogger } from '@extension/shared/lib/logger';
 
@@ -40,9 +36,6 @@ const injectStyles = () => {
   document.head.appendChild(styleElement);
   stylesInjected = true;
 };
-
-// Initialize the stalled stream detection config early for faster detection
-updateStalledStreamTimeoutConfig();
 
 // Main initialization function
 const initializeRenderer = () => {
@@ -65,16 +58,13 @@ const initializeRenderer = () => {
   }
 
   // Initialize the mutation observer
-  initializeObserver(); // Start the main MutationObserver
   startDirectMonitoring(); // Start direct monitoring if enabled
+  startThemeMonitoring();
 
   // Initialize the function result observer if selectors are configured
   if (CONFIG.function_result_selector && CONFIG.function_result_selector.length > 0) {
     initializeFunctionResultObserver(); // Start the function result observer
   }
-
-  // Make sure stalled stream detection is explicitly started
-  startStalledStreamDetection();
 
   logger.debug('Function call renderer initialized with improved parameter extraction and streaming support.');
 };
@@ -87,18 +77,12 @@ const configure = (options: Partial<FunctionCallRendererConfig>) => {
   const userOptions = { ...options }; // Clone to avoid modifying the input
 
   // Force specific settings from the original script (if desired)
-  CONFIG.usePositionFixed = false;
-  CONFIG.largeContentThreshold = Number.MAX_SAFE_INTEGER;
   CONFIG.maxContentPreviewLength = Number.MAX_SAFE_INTEGER;
 
   // Apply user overrides selectively
   if (userOptions.knownLanguages !== undefined) CONFIG.knownLanguages = [...userOptions.knownLanguages];
   if (userOptions.handleLanguageTags !== undefined) CONFIG.handleLanguageTags = !!userOptions.handleLanguageTags;
   if (userOptions.maxLinesAfterLangTag !== undefined) CONFIG.maxLinesAfterLangTag = userOptions.maxLinesAfterLangTag;
-  if (userOptions.updateThrottle !== undefined) {
-    CONFIG.updateThrottle = userOptions.updateThrottle;
-    monitoringRestart = true;
-  }
   if (userOptions.enableDirectMonitoring !== undefined) {
     CONFIG.enableDirectMonitoring = !!userOptions.enableDirectMonitoring;
     monitoringRestart = true;
@@ -118,35 +102,10 @@ const configure = (options: Partial<FunctionCallRendererConfig>) => {
       monitoringRestart = true;
     }
   }
-  if (userOptions.streamingMonitoringInterval !== undefined) {
-    CONFIG.streamingMonitoringInterval = userOptions.streamingMonitoringInterval;
-    monitoringRestart = true;
-  }
   // Allow user to override forced settings if they provide them
-  if (userOptions.largeContentThreshold !== undefined) CONFIG.largeContentThreshold = userOptions.largeContentThreshold;
   if (userOptions.maxContentPreviewLength !== undefined)
     CONFIG.maxContentPreviewLength = userOptions.maxContentPreviewLength;
-  if (userOptions.usePositionFixed !== undefined) CONFIG.usePositionFixed = !!userOptions.usePositionFixed;
-  // ----
-  if (userOptions.progressiveUpdateInterval !== undefined) {
-    CONFIG.progressiveUpdateInterval = userOptions.progressiveUpdateInterval;
-    monitoringRestart = true;
-  }
-  if (userOptions.stabilizeTimeout !== undefined) CONFIG.stabilizeTimeout = userOptions.stabilizeTimeout;
   if (userOptions.debug !== undefined) CONFIG.debug = !!userOptions.debug;
-
-  // New stalled stream detection configuration
-  if (userOptions.enableStalledStreamDetection !== undefined) {
-    CONFIG.enableStalledStreamDetection = !!userOptions.enableStalledStreamDetection;
-    monitoringRestart = true;
-  }
-  if (userOptions.stalledStreamTimeout !== undefined) {
-    CONFIG.stalledStreamTimeout = userOptions.stalledStreamTimeout;
-  }
-  if (userOptions.stalledStreamCheckInterval !== undefined) {
-    CONFIG.stalledStreamCheckInterval = userOptions.stalledStreamCheckInterval;
-    monitoringRestart = true;
-  }
 
   if (monitoringRestart) {
     // Restart function call monitoring
@@ -167,27 +126,6 @@ const configure = (options: Partial<FunctionCallRendererConfig>) => {
   // Re-process immediately after config change might be needed
   processFunctionCalls();
 };
-
-// Expose functions to the window object for global access
-// if (typeof window !== 'undefined') {
-//     (window as any).configureFunctionCallRenderer = configure;
-//     (window as any).startFunctionCallMonitoring = startDirectMonitoring;
-//     (window as any).stopFunctionCallMonitoring = stopDirectMonitoring;
-//     (window as any).checkForFunctionCalls = checkForUnprocessedFunctionCalls;
-//     (window as any).forceStreamingUpdate = checkStreamingUpdates;
-//     (window as any).renderFunctionCalls = processFunctionCalls;
-//     (window as any).checkStalledStreams = checkStalledStreams;
-//     (window as any).detectPreExistingIncompleteBlocks = detectPreExistingIncompleteBlocks;
-
-//     // Initialize automatically when the script loads in a browser
-//     // Use DOMContentLoaded to ensure the body exists for the observer
-//     if (document.readyState === 'loading') {
-//         document.addEventListener('DOMContentLoaded', initializeRenderer);
-//     } else {
-//         // DOMContentLoaded has already fired
-//         initializeRenderer();
-//     }
-// }
 
 // Debug helper for JSON parser
 if (typeof window !== 'undefined') {
@@ -215,11 +153,9 @@ export {
   stopFunctionResultMonitoring,
   configure as configureFunctionCallRenderer,
   initializeRenderer as initialize,
-  processUpdateQueue as forceStreamingUpdate,
-  checkStalledStreams,
-  detectPreExistingIncompleteBlocks,
   setCardExecutionState,
   setCardExecutionResult,
+  setCardInterrupted,
 };
 
 export type { FunctionCallRendererConfig, CardExecutionState, RenderedFunctionCallMeta };

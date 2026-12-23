@@ -8,8 +8,6 @@ import {
   onMcpConnectionStatusChange,
   callToolWithBackwardsCompatibility,
   getPrimitivesWithBackwardsCompatibility,
-  resetMcpConnectionState,
-  resetMcpConnectionStateForRecovery,
   normalizeToolsFromPrimitives as normalizeTools,
   type TransportType,
 } from '../mcpclient/index';
@@ -47,12 +45,17 @@ const DEFAULT_STREAMABLE_HTTP_URL = 'http://localhost:3006';
 type ConnectionType = TransportType;
 const DEFAULT_CONNECTION_TYPE: ConnectionType = 'sse';
 
+function defaultUrlFor(type: ConnectionType): string {
+  if (type === 'websocket') return DEFAULT_WEBSOCKET_URL;
+  if (type === 'streamable-http') return DEFAULT_STREAMABLE_HTTP_URL;
+  return DEFAULT_SSE_URL;
+}
+
 // Background script state management with connection type support
 let serverUrl: string = DEFAULT_SSE_URL;
 let connectionType: ConnectionType = DEFAULT_CONNECTION_TYPE;
 let isConnected: boolean = false;
 let connectionCount: number = 0;
-let isInitialized: boolean = false;
 
 /**
  * Initialize server URL from Chrome storage
@@ -64,14 +67,7 @@ async function initializeServerConfig(): Promise<void> {
     
     // Load connection type first to determine default URL
     connectionType = (result.mcpConnectionType as ConnectionType) || DEFAULT_CONNECTION_TYPE;
-    const defaultUrl = connectionType === 'websocket' 
-      ? DEFAULT_WEBSOCKET_URL 
-      : connectionType === 'streamable-http'
-        ? DEFAULT_STREAMABLE_HTTP_URL
-        : DEFAULT_SSE_URL;
-    
-    serverUrl = result.mcpServerUrl || defaultUrl;
-    isInitialized = true;
+    serverUrl = result.mcpServerUrl || defaultUrlFor(connectionType);
     
     logger.debug('[Background] Server config loaded from storage:', {
       url: serverUrl,
@@ -81,17 +77,6 @@ async function initializeServerConfig(): Promise<void> {
     logger.warn('[Background] Failed to load server config from storage, using defaults:', error);
     connectionType = DEFAULT_CONNECTION_TYPE;
     serverUrl = DEFAULT_SSE_URL;
-    isInitialized = true;
-  }
-}
-
-/**
- * Wait for initialization to complete
- * Replaces mcpInterface.waitForInitialization()
- */
-async function waitForInitialization(): Promise<void> {
-  while (!isInitialized) {
-    await new Promise(resolve => setTimeout(resolve, 100));
   }
 }
 
@@ -154,67 +139,6 @@ function decrementConnectionCount(): void {
   connectionCount = Math.max(0, connectionCount - 1);
 }
 
-// Define server connection state
-let isConnecting = false;
-let connectionAttemptCount = 0;
-const MAX_CONNECTION_ATTEMPTS = 3;
-
-/**
- * Enhanced error categorization for better tool vs connection error distinction
- * 
- * This function analyzes error messages to determine whether an error indicates
- * a connection problem (server unavailable) or a tool-specific issue (tool not found, invalid args, etc.)
- * This helps prevent unnecessary disconnection states when only tool execution fails.
- * 
- * @param error - The error to categorize
- * @returns Object containing categorization flags and category string
- */
-function categorizeToolError(error: Error): { isConnectionError: boolean; isToolError: boolean; category: string } {
-  const errorMessage = error.message.toLowerCase();
-
-  // Tool-specific errors that definitely don't indicate connection issues
-  const toolErrorPatterns = [
-    /tool .* not found/i,
-    /tool not found/i,
-    /method not found/i,
-    /invalid arguments/i,
-    /invalid parameters/i,
-    /mcp error -32602/i, // Invalid params
-    /mcp error -32601/i, // Method not found
-    /mcp error -32600/i, // Invalid request
-    /tool '[^']+' is not available/i,
-    /tool '[^']+' not found on server/i,
-  ];
-
-  // Connection-related errors that indicate server is unavailable
-  const connectionErrorPatterns = [
-    /connection refused/i,
-    /econnrefused/i,
-    /timeout/i,
-    /etimedout/i,
-    /enotfound/i,
-    /network error/i,
-    /server unavailable/i,
-    /could not connect/i,
-    /connection failed/i,
-    /transport error/i,
-    /fetch failed/i,
-  ];
-
-  // Check tool errors first (highest priority)
-  if (toolErrorPatterns.some(pattern => pattern.test(errorMessage))) {
-    return { isConnectionError: false, isToolError: true, category: 'tool_error' };
-  }
-
-  // Check connection errors
-  if (connectionErrorPatterns.some(pattern => pattern.test(errorMessage))) {
-    return { isConnectionError: true, isToolError: false, category: 'connection_error' };
-  }
-
-  // Default to tool error for ambiguous cases to prevent unnecessary disconnections
-  return { isConnectionError: false, isToolError: true, category: 'unknown_tool_error' };
-}
-
 /**
  * Initialize the extension
  * 
@@ -241,141 +165,78 @@ async function initializeExtension() {
   // Initialize server configuration from storage
   await initializeServerConfig();
 
-  // Wait for initialization to complete
-  await waitForInitialization();
-
-  // Get the loaded server URL
-  const serverUrl = getServerUrl();
-  logger.debug('Background script initialized with server URL:', serverUrl);
-
-  // Set initial connection status
-  updateConnectionStatus(false);
-
   logger.debug('Extension initialized successfully');
 
-  // After initialization is complete, attempt connection and broadcast initial status immediately
-  const checkInitialConnectionStatus = async () => {
-    const serverUrl = getServerUrl();
-    
-    logger.debug(`Attempting initial connection to ${serverUrl} with transport: ${connectionType}`);
-    
-    // Try to connect to the server immediately
-    let isConnected = false;
-    try {
-      await tryConnectToServer(serverUrl, connectionType);
-      // After connection attempt, check if we're actually connected
-      isConnected = await checkMcpServerConnection();
-      logger.debug(`Initial connection attempt result: ${isConnected ? 'connected' : 'failed'}`);
-    } catch (error) {
-      logger.debug(`Initial connection attempt failed: ${error instanceof Error ? error.message : String(error)}`);
-      isConnected = false;
-    }
-    
-    // Update and broadcast the actual connection status
-    updateConnectionStatus(isConnected);
-    broadcastConnectionStatusToContentScripts(isConnected);
-    
-    logger.debug(`Initial connection status broadcast: ${isConnected ? 'connected' : 'disconnected'}`);
-    
-    // If connected, also broadcast tools
-    if (isConnected) {
-      try {
-        logger.debug('[Background] Server connected, fetching and broadcasting initial tools...');
-        const primitives = await getPrimitivesWithBackwardsCompatibility(serverUrl, false, connectionType);
-        logger.debug(`Retrieved ${primitives.length} primitives for initial broadcast`);
-        
-        const tools = normalizeTools(primitives);
-        logger.debug(`Broadcasting ${tools.length} normalized initial tools`);
-        
-        broadcastToolsUpdateToContentScripts(tools);
-      } catch (error) {
-        logger.warn('[Background] Error broadcasting initial tools:', error);
-      }
-    }
-  };
-  
-  // Run the initial connection attempt immediately
-  void checkInitialConnectionStatus();
+  if (!isConnecting()) void connectToServer();
+}
+
+/** The connect sequence in progress (including the pauses between its attempts), or null. */
+let currentRun: symbol | null = null;
+const MAX_CONNECTION_ATTEMPTS = 3;
+
+const isConnecting = (): boolean => currentRun !== null;
+
+/** Fetch the tools of the current server and send them to all pages. */
+async function publishTools(): Promise<void> {
+  const uri = getServerUrl();
+  try {
+    const primitives = await getPrimitivesWithBackwardsCompatibility(uri, true, connectionType);
+    if (uri !== getServerUrl()) return; // the server was changed meanwhile
+    broadcastToolsUpdateToContentScripts(normalizeTools(primitives));
+  } catch (error) {
+    logger.warn('[Background] Error broadcasting tools:', error);
+  }
 }
 
 /**
- * Try to connect to the MCP server with retry logic
- * 
- * This function is separated from extension initialization to prevent blocking
- * and includes comprehensive error handling and retry logic with exponential backoff.
- * 
- * @param uri - The MCP server URI to connect to
- * @returns Promise that resolves when connection attempt is complete (success or failure)
+ * Connect to the configured server and publish the status and tools. This is the only place that connects.
+ *
+ * The address is read again for every attempt, and a newer call takes over from an older one, so a retry can
+ * never bring back a server the user has switched away from.
+ *
+ * @param force - drop the current connection first, try once, and show a failure as an error (user actions)
  */
-async function tryConnectToServer(uri: string, type: ConnectionType = connectionType): Promise<void> {
-  if (isConnecting) {
-    logger.debug('Connection attempt already in progress, skipping');
-    return;
-  }
-
-  isConnecting = true;
-  connectionAttemptCount++;
-
-  logger.debug(
-    `Attempting to connect to MCP server via ${type} (attempt ${connectionAttemptCount}/${MAX_CONNECTION_ATTEMPTS}): ${uri}`,
-  );
+async function connectToServer({ force = false } = {}): Promise<{ isConnected: boolean; error?: string }> {
+  const run = Symbol('connect');
+  currentRun = run;
+  const superseded = () => currentRun !== run;
+  const maxAttempts = force ? 1 : MAX_CONNECTION_ATTEMPTS;
+  let lastError: string | undefined;
+  if (force) updateConnectionStatus(false);
 
   try {
-    await runWithBackwardsCompatibility(uri, type);
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const uri = getServerUrl();
+      logger.debug(`Connecting to MCP server via ${connectionType} (attempt ${attempt}/${maxAttempts}): ${uri}`);
 
-    logger.debug('MCP client connected successfully');
-    updateConnectionStatus(true);
-    broadcastConnectionStatusToContentScripts(true);
-    
-    // Also broadcast available tools after successful connection
-    try {
-      logger.debug('[Background] Connection successful, fetching and broadcasting tools...');
-      const primitives = await getPrimitivesWithBackwardsCompatibility(uri, true, type);
-      logger.debug(`Retrieved ${primitives.length} primitives after connection`);
-      
-      const tools = normalizeTools(primitives);
-      logger.debug(`Broadcasting ${tools.length} normalized tools after successful connection`);
-      
-      broadcastToolsUpdateToContentScripts(tools);
-    } catch (toolsError) {
-      logger.warn('[Background] Error broadcasting tools after connection:', toolsError);
+      let ok = false;
+      try {
+        await (force ? forceReconnectToMcpServer : runWithBackwardsCompatibility)(uri, connectionType);
+        ok = true;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+        logger.warn(`MCP server connection failed: ${lastError}`);
+        // Connecting may have worked and only listing the tools failed.
+        ok = await checkMcpServerConnection();
+      }
+      if (superseded()) return { isConnected: getConnectionStatus(), error: 'Replaced by a newer connection request' };
+
+      updateConnectionStatus(ok);
+      broadcastConnectionStatusToContentScripts(ok, !ok && force ? lastError : undefined);
+      if (ok) {
+        await publishTools();
+        return { isConnected: true };
+      }
+
+      if (attempt < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, 5000 * attempt));
+        if (superseded()) return { isConnected: getConnectionStatus(), error: lastError };
+      }
     }
-    
-    connectionAttemptCount = 0; // Reset counter on success
-    isConnecting = false; // Left true, the periodic check skipped forever and never noticed a lost server.
-  } catch (error: any) {
-    const errorCategory = categorizeToolError(error instanceof Error ? error : new Error(String(error)));
-
-    logger.warn(`MCP server connection failed (${errorCategory.category}): ${error.message || String(error)}`);
-    logger.debug('Extension will continue to function with limited capabilities');
-
-    // Only update connection status for actual connection errors
-    if (errorCategory.isConnectionError) {
-      // An unreachable server is "disconnected", not an error (WebSocket said "Error" while SSE said "Disconnected").
-      updateConnectionStatus(false);
-      broadcastConnectionStatusToContentScripts(false);
-    } else {
-      logger.debug('Error categorized as tool-related, not updating connection status');
-    }
-
-    // Schedule another attempt if we haven't reached the limit
-    if (connectionAttemptCount < MAX_CONNECTION_ATTEMPTS) {
-      const delayMs = Math.min(5000 * connectionAttemptCount, 15000); // Exponential backoff with cap
-      logger.debug(`Scheduling next connection attempt in ${delayMs / 1000} seconds...`);
-
-      setTimeout(() => {
-        isConnecting = false; // Reset connecting flag
-        tryConnectToServer(uri).catch(() => {}); // Try again
-      }, delayMs);
-    } else {
-      logger.debug('Maximum connection attempts reached. Will try again during periodic check.');
-      // ENHANCED: Don't give up permanently - periodic checks will retry with reset state
-      isConnecting = false;
-    }
+    // The periodic check keeps trying.
+    return { isConnected: false, error: lastError };
   } finally {
-    if (connectionAttemptCount >= MAX_CONNECTION_ATTEMPTS) {
-      isConnecting = false;
-    }
+    if (!superseded()) currentRun = null;
   }
 }
 
@@ -385,10 +246,7 @@ function applyStatus(ok: boolean): void {
   logger.debug(`Connection status changed: ${!ok} -> ${ok}`);
   updateConnectionStatus(ok);
   broadcastConnectionStatusToContentScripts(ok);
-  if (!ok && !isConnecting) {
-    connectionAttemptCount = 0;
-    tryConnectToServer(getServerUrl(), connectionType).catch(() => {});
-  }
+  if (!ok && !isConnecting()) void connectToServer();
 }
 
 // The client reports drops it noticed itself (WebSocket close, failed call): show them now, not at the next check.
@@ -406,8 +264,8 @@ function checkHealth(): Promise<boolean> {
   healthCheckInFlight ??= checkMcpServerConnection()
     .then(ok => {
       lastHealthCheckAt = Date.now();
-      // also covers a check that finishes after the caller stopped waiting
-      applyStatus(ok);
+      // Also covers a check that finishes after the caller stopped waiting. A connect in progress sets the status itself.
+      if (!isConnecting()) applyStatus(ok);
       return ok;
     })
     .finally(() => {
@@ -423,7 +281,7 @@ function checkHealth(): Promise<boolean> {
 const STATUS_MAX_AGE = 10000;
 const STATUS_WAIT = 4000;
 async function getFreshConnectionStatus(): Promise<boolean> {
-  if (isConnecting || Date.now() - lastHealthCheckAt < STATUS_MAX_AGE) return getConnectionStatus();
+  if (isConnecting() || Date.now() - lastHealthCheckAt < STATUS_MAX_AGE) return getConnectionStatus();
   const wait = new Promise<boolean>(resolve => setTimeout(() => resolve(getConnectionStatus()), STATUS_WAIT));
   return Promise.race([checkHealth(), wait]);
 }
@@ -431,45 +289,21 @@ async function getFreshConnectionStatus(): Promise<boolean> {
 // Set up a periodic connection check with enhanced recovery logic
 const PERIODIC_CHECK_INTERVAL = 15000; // real ping each time, so a stopped proxy shows within ~15s
 setInterval(async () => {
-  if (isConnecting) {
-    return; // Skip if already connecting
-  }
+  if (isConnecting()) return;
 
   // checkHealth applies a change (store, broadcast, start reconnect) itself.
   const wasConnected = getConnectionStatus();
   const isConnected = await checkHealth();
 
   if (isConnected && !wasConnected) {
-    // Came back without tryConnectToServer: also hand the pages the tools.
-    try {
-      const primitives = await getPrimitivesWithBackwardsCompatibility(getServerUrl(), true, connectionType);
-      broadcastToolsUpdateToContentScripts(normalizeTools(primitives));
-    } catch (error) {
-      logger.warn('[Background] Error broadcasting tools after status change:', error);
-    }
+    // Came back without connectToServer: also hand the pages the tools.
+    await publishTools();
   } else if (wasConnected === isConnected) {
     // Keep content scripts in sync even when nothing changed.
     broadcastConnectionStatusToContentScripts(isConnected);
   }
 
-  // ENHANCED: If not connected and we're not in the middle of connecting, try to connect
-  // Reset connection attempt count periodically to allow recovery from permanent failure state
-  if (!isConnected && !isConnecting) {
-    connectionAttemptCount = 0; // Reset counter for periodic checks
-    logger.debug('Periodic check: MCP server not connected, attempting to connect');
-    const serverUrl = getServerUrl();
-    
-    // Reset the client's failure state periodically to prevent permanent disconnection
-    // This is critical to fix the issue where only browser restart would work
-    try {
-      logger.debug('[Background] Resetting MCP client connection state for periodic recovery attempt');
-      resetMcpConnectionStateForRecovery(); // Use recovery reset instead of full reset
-    } catch (error) {
-      logger.warn('[Background] Error resetting MCP connection state:', error);
-    }
-    
-    tryConnectToServer(serverUrl, connectionType).catch(() => {});
-  }
+  if (!isConnected && !isConnecting()) void connectToServer();
 }, PERIODIC_CHECK_INTERVAL);
 
 // Log active connections periodically
@@ -619,7 +453,7 @@ async function handleMcpMessage(
         }
 
         logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
-        result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName, undefined, {
+        result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName, connectionType, {
           timeoutMs: typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : undefined,
         });
         logger.debug(`Tool call completed: ${toolName}`);
@@ -664,70 +498,21 @@ async function handleMcpMessage(
       case 'mcp:force-reconnect': {
         logger.debug('[Background] Force reconnect requested via context bridge');
         
-        try {
-          // Broadcast reconnection started status
-          broadcastConnectionStatusToContentScripts(false, 'Reconnecting...');
-          
-          logger.debug('[Background] Starting force reconnection process...');
-          
-          // ENHANCED: Reset connection state before attempting reconnection
-          // This ensures we don't get blocked by consecutive failure limits
-          resetMcpConnectionState();
-          
-          // Set a reasonable timeout for the reconnection process
-          const reconnectionPromise = forceReconnectToMcpServer(getServerUrl(), connectionType);
-          const timeoutPromise = new Promise<void>((_, reject) => 
-            setTimeout(() => reject(new Error('Reconnection timeout after 20 seconds')), 20000)
-          );
-          
-          await Promise.race([reconnectionPromise, timeoutPromise]);
-          logger.debug('[Background] Force reconnect completed successfully');
-          
-          // Update connection status
-          const isConnected = await checkMcpServerConnection();
-          updateConnectionStatus(isConnected);
+        broadcastConnectionStatusToContentScripts(false, 'Reconnecting...');
 
-          // Broadcast the new status to all content scripts
-          broadcastConnectionStatusToContentScripts(isConnected);
-          
-          // If connected, also refresh and broadcast tools
-          if (isConnected) {
-            try {
-              logger.debug('[Background] Fetching tools after successful reconnection...');
-              const primitives = await getPrimitivesWithBackwardsCompatibility(getServerUrl(), true, connectionType);
-              logger.debug(`Retrieved ${primitives.length} primitives after reconnection`);
-              
-              const tools = normalizeTools(primitives);
-              logger.debug(`Broadcasting ${tools.length} normalized tools after reconnection`);
-              
-              broadcastToolsUpdateToContentScripts(tools);
-            } catch (toolsError) {
-              logger.error('[Background] Error fetching tools after reconnect:', toolsError);
-            }
-          }
-          
-          result = { isConnected, message: 'Reconnection completed' };
-        } catch (error) {
-          logger.error('[Background] Force reconnect failed:', error);
-          
-          // Update connection status
-          const isConnected = await checkMcpServerConnection();
-          updateConnectionStatus(isConnected);
-          
-          // Broadcast the failure status
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          broadcastConnectionStatusToContentScripts(isConnected, errorMessage);
-          
-          result = { isConnected, error: errorMessage };
-        }
+        const timeout = new Promise<{ isConnected: boolean; error: string }>(resolve =>
+          setTimeout(() => resolve({ isConnected: false, error: 'Reconnection timeout after 20 seconds' }), 20000),
+        );
+        // After the timeout the attempt keeps running and broadcasts its own outcome.
+        const outcome = await Promise.race([connectToServer({ force: true }), timeout]);
+        result = outcome.error ? outcome : { ...outcome, message: 'Reconnection completed' };
         break;
       }
 
       case 'mcp:get-server-config': {
         const stored = await chrome.storage.local.get<{ mcpServerUrl?: string; mcpConnectionType?: ConnectionType }>(['mcpServerUrl', 'mcpConnectionType']);
-        const defaultUrl = connectionType === 'websocket' ? DEFAULT_WEBSOCKET_URL : DEFAULT_SSE_URL;
         result = { 
-          uri: stored.mcpServerUrl || defaultUrl,
+          uri: stored.mcpServerUrl || defaultUrlFor(connectionType),
           connectionType: stored.mcpConnectionType || connectionType
         };
         break;
@@ -762,41 +547,9 @@ async function handleMcpMessage(
         // Broadcast config update immediately
         broadcastConfigUpdateToContentScripts({ uri: config.uri, connectionType: newType });
         
-        // Start async reconnection but don't block the response
-        const reconnectPromise = (async () => {
-          try {
-            logger.debug('[Background] Starting async reconnection after config update...');
-            await forceReconnectToMcpServer(config.uri, newType);
-            const isConnected = await checkMcpServerConnection();
-            updateConnectionStatus(isConnected);
-            broadcastConnectionStatusToContentScripts(isConnected);
-            logger.debug(`Async reconnection completed, connected: ${isConnected}`);
-            
-            // If connected, fetch and broadcast tools
-            if (isConnected) {
-              try {
-                const primitives = await getPrimitivesWithBackwardsCompatibility(config.uri, true, newType);
-                const tools = normalizeTools(primitives);
-                broadcastToolsUpdateToContentScripts(tools);
-                logger.debug(`Broadcasted ${tools.length} normalized tools after config update`);
-              } catch (toolError) {
-                logger.warn('[Background] Failed to fetch tools after config update:', toolError);
-              }
-            }
-          } catch (error) {
-            logger.warn('[Background] Async reconnect after config update failed:', error);
-            const isConnected = await checkMcpServerConnection();
-            updateConnectionStatus(isConnected);
-            const errorMessage = error instanceof Error ? error.message : String(error);
-            broadcastConnectionStatusToContentScripts(isConnected, errorMessage);
-          }
-        })();
-        
-        // Don't await the reconnection, just start it
-        reconnectPromise.catch(error => {
-          logger.error('[Background] Unhandled error in async reconnection:', error);
-        });
-        
+        // Reconnect without blocking the response; connectToServer broadcasts the outcome.
+        void connectToServer({ force: true });
+
         result = { success: true };
         break;
       }

@@ -7,7 +7,7 @@
  * root-scoped Angular service's writable signal (`Record<string, PromptMedia> | undefined`).
  *
  * This script discovers that service purely via un-minified structural invariants
- * (`promptText`, `totalTokenCount`, `mediaResolution`, `reset`) — with zero reliance on
+ * (`totalTokenCount`, `mediaResolution`, `reset`) — with zero reliance on
  * Closure-minified property names — so it survives AI Studio frontend deploys.
  *
  * Exposes a `window.postMessage` RPC protocol for the isolated content script to:
@@ -53,7 +53,6 @@
       inst &&
         typeof inst === 'object' &&
         typeof inst.reset === 'function' &&
-        typeof inst.promptText === 'function' &&
         typeof inst.totalTokenCount === 'function' &&
         typeof inst.mediaResolution === 'function',
     );
@@ -88,7 +87,7 @@
         continue;
       }
       // On the prompt service, all other writable signals hold primitives:
-      // promptText (string), tokenCount (number), flags (boolean).
+      // prompt text (string), tokenCount (number), flags (boolean).
       // The attachments map signal is the ONLY writable signal holding undefined or a plain object.
       if (cur === undefined || (typeof cur === 'object' && cur !== null && !Array.isArray(cur))) {
         candidates.push({ key: keys[i], sig: val, cur: cur });

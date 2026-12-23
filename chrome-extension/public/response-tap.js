@@ -15,14 +15,34 @@
   var MATCH_RE = /GenerateContent/i;
   var xhrUrls = new WeakMap();
 
-  function postBody(url, body) {
+  var nextRequestId = 1;
+
+  /** Identifies one request in all its messages. `startedAt` tells which prompt it answers. */
+  function createRequest(url) {
+    return { id: nextRequestId++, url: String(url || ''), startedAt: Date.now() };
+  }
+
+  /** 'generate-content-start' / 'generate-content-end': every start is followed by exactly one end. */
+  function postLifecycle(type, request) {
+    try {
+      window.postMessage(
+        { source: SOURCE, type: type, id: request.id, startedAt: request.startedAt },
+        window.location.origin,
+      );
+    } catch (_) {
+      /* ignore postMessage failures */
+    }
+  }
+
+  function postBody(request, body) {
     if (!body || typeof body !== 'string') return;
     try {
       window.postMessage(
         {
           source: SOURCE,
           type: 'generate-content-complete',
-          url: String(url || ''),
+          url: request.url,
+          startedAt: request.startedAt,
           body: body,
           ts: Date.now(),
         },
@@ -47,23 +67,40 @@
   };
 
   XMLHttpRequest.prototype.send = function () {
+    var request = null;
     try {
       var url = xhrUrls.get(this);
       if (url && MATCH_RE.test(url)) {
+        var current = createRequest(url);
         this.addEventListener('load', function () {
           try {
             if (this.responseType === '' || this.responseType === 'text') {
-              postBody(url, this.responseText);
+              postBody(current, this.responseText);
             }
           } catch (_) {
             /* ignore */
           }
         });
+        // `loadend` follows load, error, abort and timeout alike.
+        this.addEventListener(
+          'loadend',
+          function () {
+            postLifecycle('generate-content-end', current);
+          },
+          { once: true },
+        );
+        request = current;
+        postLifecycle('generate-content-start', current);
       }
     } catch (_) {
       /* ignore */
     }
-    return origSend.apply(this, arguments);
+    try {
+      return origSend.apply(this, arguments);
+    } catch (err) {
+      if (request) postLifecycle('generate-content-end', request); // never sent, so no loadend
+      throw err;
+    }
   };
 
   // 2. Passive fetch observer (fallback if AI Studio switches GenerateContent to fetch)
@@ -78,6 +115,11 @@
       }
       var promise = origFetch.apply(this, arguments);
       if (url && MATCH_RE.test(url) && promise && typeof promise.then === 'function') {
+        var request = createRequest(url);
+        postLifecycle('generate-content-start', request);
+        var end = function () {
+          postLifecycle('generate-content-end', request);
+        };
         promise.then(
           function (res) {
             try {
@@ -87,16 +129,19 @@
                   .text()
                   .then(
                     function (text) {
-                      postBody(url, text);
+                      postBody(request, text);
+                      end();
                     },
-                    function () {},
+                    end,
                   );
+              } else {
+                end();
               }
             } catch (_) {
-              /* ignore */
+              end();
             }
           },
-          function () {},
+          end,
         );
       }
       return promise;

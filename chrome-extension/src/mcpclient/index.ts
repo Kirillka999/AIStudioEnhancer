@@ -239,18 +239,6 @@ export async function runWithBackwardsCompatibility(uri: string, transportType?:
   logger.debug(`Connected, found ${response.tools.length} tools, ${response.resources.length} resources, ${response.prompts.length} prompts`);
 }
 
-export function resetMcpConnectionState(): void {
-  if (globalClient && globalClient.isConnected()) {
-    globalClient.disconnect().catch(error => {
-      logger.error('[Backward Compatibility] resetMcpConnectionState failed:', error);
-    });
-  }
-}
-
-export function resetMcpConnectionStateForRecovery(): void {
-  logger.debug('[Backward Compatibility] resetMcpConnectionStateForRecovery - handled by plugin health monitoring');
-}
-
 export function abortMcpConnection(): void {
   if (globalClient) {
     globalClient.disconnect().catch(error => {

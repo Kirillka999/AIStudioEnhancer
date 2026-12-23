@@ -24,6 +24,7 @@ export class McpClient extends EventEmitter<AllEvents> {
   private client: Client | null = null;
   private activePlugin: ITransportPlugin | null = null;
   private activeTransport: Transport | null = null;
+  private activeUri: string | null = null;
   private isConnectedFlag: boolean = false;
   private connectionPromise: Promise<void> | null = null;
   private inflightToolCalls = 0;
@@ -94,35 +95,22 @@ export class McpClient extends EventEmitter<AllEvents> {
   }
 
   async connect(request: ConnectionRequest): Promise<void> {
-    // If same connection type and already connected, skip
-    if (this.isConnectedFlag && this.activePlugin?.metadata.transportType === request.type) {
-      logger.debug(`Already connected via ${request.type}, skipping`);
+    // One connection attempt at a time. The one in progress may be for another server, so check only afterwards.
+    while (this.connectionPromise) {
+      logger.debug('[McpClient] Connection already in progress, waiting...');
+      await this.connectionPromise.catch(() => {});
+    }
+
+    if (
+      this.isConnectedFlag &&
+      this.activePlugin?.metadata.transportType === request.type &&
+      this.activeUri === request.uri
+    ) {
+      logger.debug(`Already connected to ${request.uri} via ${request.type}, skipping`);
       return;
     }
 
-    // If there's a connection in progress, wait for it but check if it's for the same URI
-    if (this.connectionPromise) {
-      logger.debug('[McpClient] Connection already in progress, waiting...');
-      try {
-        await this.connectionPromise;
-        // Check if the completed connection is what we wanted
-        if (this.isConnectedFlag && this.activePlugin?.metadata.transportType === request.type) {
-          logger.debug('[McpClient] Existing connection matches request');
-          return;
-        }
-      } catch (error) {
-        logger.debug('[McpClient] Previous connection failed, starting new one');
-        // Clear the failed promise to allow new connection
-        this.connectionPromise = null;
-      }
-    }
-
-    // Disconnect from current connection if switching types
-    if (this.isConnectedFlag && this.activePlugin?.metadata.transportType !== request.type) {
-      logger.debug(`Switching from ${this.activePlugin?.metadata.transportType} to ${request.type}`);
-      await this.disconnect();
-    }
-
+    // performConnection drops a connection to a different server first.
     this.connectionPromise = this.performConnection(request);
 
     try {
@@ -216,6 +204,7 @@ export class McpClient extends EventEmitter<AllEvents> {
       // Store connection state
       this.activePlugin = plugin;
       this.activeTransport = transport;
+      this.activeUri = uri;
       this.isConnectedFlag = true;
 
       // Clear cache on new connection
@@ -304,6 +293,7 @@ export class McpClient extends EventEmitter<AllEvents> {
     }
 
     this.activeTransport = null;
+    this.activeUri = null;
     this.isConnectedFlag = false;
     this.clearPrimitivesCache();
   }

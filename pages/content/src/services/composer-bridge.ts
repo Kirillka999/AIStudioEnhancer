@@ -24,6 +24,7 @@ import {
   type AttachmentKind,
   type QueuedAttachmentSummary,
 } from './prompt-attachments-bridge';
+import { networkResponseStore } from './network-response-store';
 import { useUIStore } from '../stores/ui.store';
 import {
   AISTUDIO,
@@ -33,6 +34,7 @@ import {
   getRunButtonHost,
   isGenerating,
   isRunButton,
+  isDarkTheme,
   isRunButtonEnabled,
 } from '../aistudio/dom';
 import { chatNavigation } from '../aistudio/navigation';
@@ -68,6 +70,9 @@ export interface TurnIssue {
   onRetry?: () => Promise<void> | void;
 }
 
+/** How long AI Studio may take to react to a click on Run before the send counts as failed. */
+const SEND_ACCEPT_TIMEOUT_MS = 10_000;
+
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -79,22 +84,10 @@ function setNativeTextareaValue(textarea: HTMLTextAreaElement, value: string): v
   } else {
     textarea.value = value;
   }
-  textarea.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
+  textarea.dispatchEvent(
+    new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }),
+  );
   textarea.dispatchEvent(new Event('change', { bubbles: true }));
-}
-
-function isDarkModeActive(): boolean {
-  if (document.documentElement.classList.contains('dark-theme') || document.body.classList.contains('dark-theme')) {
-    return true;
-  }
-  const bg = window.getComputedStyle(document.body).backgroundColor;
-  const match = bg.match(/\d+/g);
-  if (match && match.length >= 3) {
-    const [r, g, b] = match.map(Number);
-    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    if (luminance < 0.45) return true;
-  }
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
 }
 
 export class ComposerBridge {
@@ -348,6 +341,11 @@ export class ComposerBridge {
     return isGenerating();
   }
 
+  /** True from the start of a send until the prompt box is given back to the user. */
+  public isSendingMessage(): boolean {
+    return this.isSending;
+  }
+
   public isBusy(): boolean {
     return this.isSending || this.isModelGenerating() || this.isToolsRunningFn();
   }
@@ -535,9 +533,7 @@ export class ComposerBridge {
     if (!next) return false;
     this.renderBar();
 
-    logger.debug(
-      `Flushing queued user message (${next.text.length} chars, ${next.attachments.length} attachment(s))`,
-    );
+    logger.debug(`Flushing queued user message (${next.text.length} chars, ${next.attachments.length} attachment(s))`);
     await systemInstructionsService.syncIfNeeded();
 
     const sent = await this.enqueueTransportSend(next.text, {
@@ -556,9 +552,7 @@ export class ComposerBridge {
     text: string,
     opts: { isSystem: boolean; attachmentStashId?: string | null },
   ): Promise<boolean> {
-    this.sendChain = this.sendChain
-      .catch(() => false)
-      .then(() => this.sendViaNativeTransport(text, opts));
+    this.sendChain = this.sendChain.catch(() => false).then(() => this.sendViaNativeTransport(text, opts));
     return this.sendChain;
   }
 
@@ -1045,6 +1039,41 @@ export class ComposerBridge {
     }
   }
 
+  private isNativePromptEmpty(): boolean {
+    // Look the textarea up again: AI Studio may have replaced it while opening the chat.
+    return this.getNativeTextarea()?.value === '' && promptAttachmentsBridge.getCachedState().count === 0;
+  }
+
+  private async emptyNativePrompt(withAttachments: boolean): Promise<void> {
+    const nativeTa = this.getNativeTextarea();
+    if (nativeTa?.value) setNativeTextareaValue(nativeTa, '');
+    if (withAttachments) await promptAttachmentsBridge.clearCurrent();
+  }
+
+  /**
+   * After the click, wait for proof that AI Studio took the message: its request was sent, it shows the
+   * generating state, or it emptied the prompt box. A click alone proves nothing.
+   */
+  private waitUntilAccepted(submittedAt: number): Promise<boolean> {
+    const isAccepted = () =>
+      networkResponseStore.hasRequestStartedSince(submittedAt) ||
+      this.isModelGenerating() ||
+      this.isNativePromptEmpty();
+
+    return new Promise(resolve => {
+      const deadline = submittedAt + SEND_ACCEPT_TIMEOUT_MS;
+      const check = () => {
+        const accepted = isAccepted();
+        if (!accepted && Date.now() < deadline) return;
+        clearInterval(timer);
+        unsubscribe();
+        resolve(accepted);
+      };
+      const timer = setInterval(check, 25);
+      const unsubscribe = networkResponseStore.onRequestChange(check); // not throttled in background tabs
+    });
+  }
+
   private async sendViaNativeTransport(
     text: string,
     opts: { isSystem: boolean; attachmentStashId?: string | null },
@@ -1159,37 +1188,42 @@ export class ComposerBridge {
         `Submitted ${opts.isSystem ? 'system tool-result' : 'user'} message (${text.length} chars${messageStashId ? ', with attachments' : ''})`,
       );
 
-      // Wait until AI Studio consumes the prompt & calls reset() (typically ~20-80ms)
-      const consumeStart = Date.now();
-      while (Date.now() - consumeStart < 320) {
-        await sleep(25);
-        const curAttCount = promptAttachmentsBridge.getCachedState().count;
-        if (this.isModelGenerating() || (nativeTa.value === '' && curAttCount === 0)) {
-          break;
-        }
+      if (!(await this.waitUntilAccepted(submittedAt))) {
+        logger.error('AI Studio did not take the message after the Run button was clicked');
+        health.report(
+          'tool-results-delivery',
+          'fail',
+          `Send failed: ${SEND_ACCEPT_TIMEOUT_MS / 1000}s after clicking Run, AI Studio had neither sent a request nor emptied the prompt box`,
+          htmlSnippet(getRunButtonHost()),
+        );
+        await this.emptyNativePrompt(loadedMessageAttachments);
+        return false;
       }
-      // Small settle buffer when no draft attachments need urgent restoration
-      if (!draftStashId) {
-        await sleep(120);
-      }
+
+      // Tell the orchestrator at once: the reply may already be on its way.
+      window.dispatchEvent(
+        new CustomEvent('mcp:prompt-submitted', { detail: { isSystem: opts.isSystem, submittedAt } }),
+      );
+      health.report('tool-results-delivery', 'ok', 'Last send succeeded');
+
+      // Give the prompt box back only once AI Studio has emptied it: anything restored earlier would be wiped.
+      const clearDeadline = Date.now() + 2000;
+      while (!this.isNativePromptEmpty() && Date.now() < clearDeadline) await sleep(25);
+      if (!this.isNativePromptEmpty()) await this.emptyNativePrompt(loadedMessageAttachments);
       restoreUserFocusIfStolen(focusedBeforeClick);
 
-      // Message was consumed — discard its stash now
       if (messageStashId) {
         void promptAttachmentsBridge.discardStash(messageStashId);
       }
 
-      health.report('tool-results-delivery', 'ok', 'Last send succeeded');
-
-      // Emit event so orchestrator knows a turn was just submitted
-      window.dispatchEvent(
-        new CustomEvent('mcp:prompt-submitted', { detail: { isSystem: opts.isSystem, submittedAt } }),
-      );
-
       return true;
     } catch (error) {
       logger.error('Error during native transport send:', error);
-      health.report('tool-results-delivery', 'fail', `Send threw: ${error instanceof Error ? error.message : String(error)}`);
+      health.report(
+        'tool-results-delivery',
+        'fail',
+        `Send threw: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return false;
     } finally {
       // Always restore the user's draft attachments (merging with anything newly added)
@@ -1256,22 +1290,12 @@ export class ComposerBridge {
       return;
     }
 
-    const dark = isDarkModeActive();
-    const rowBg = dark
-      ? 'var(--color-v3-surface-container, #1f1f1f)'
-      : 'var(--v4-bg-subtle, #f2f2f2)';
-    const rowBorder = dark
-      ? 'var(--color-v3-outline, #333333)'
-      : 'var(--color-v3-outline-var, rgba(28, 28, 28, 0.08))';
-    const textPrimary = dark
-      ? 'var(--color-v3-text, #d4d4d4)'
-      : 'var(--color-v3-text, #1c1c1c)';
-    const textMuted = dark
-      ? 'var(--color-v3-text-var, #8c8c8c)'
-      : 'var(--color-v3-text-var, rgba(28, 28, 28, 0.68))';
-    const tagBg = dark
-      ? 'var(--color-v3-surface-container-highest, #2a2a2a)'
-      : 'rgba(28, 28, 28, 0.06)';
+    const dark = isDarkTheme();
+    const rowBg = dark ? 'var(--color-v3-surface-container, #1f1f1f)' : 'var(--v4-bg-subtle, #f2f2f2)';
+    const rowBorder = dark ? 'var(--color-v3-outline, #333333)' : 'var(--color-v3-outline-var, rgba(28, 28, 28, 0.08))';
+    const textPrimary = dark ? 'var(--color-v3-text, #d4d4d4)' : 'var(--color-v3-text, #1c1c1c)';
+    const textMuted = dark ? 'var(--color-v3-text-var, #8c8c8c)' : 'var(--color-v3-text-var, rgba(28, 28, 28, 0.68))';
+    const tagBg = dark ? 'var(--color-v3-surface-container-highest, #2a2a2a)' : 'rgba(28, 28, 28, 0.06)';
     const danger = 'var(--color-v3-accent-3, #d73a49)';
     const btnHover = dark
       ? 'var(--color-v3-button-container, #323232)'

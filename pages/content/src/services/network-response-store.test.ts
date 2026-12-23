@@ -19,9 +19,8 @@ const fakeWindow = {
 };
 (globalThis as unknown as { window: unknown }).window = fakeWindow;
 
-const { extractVisibleModelText, extractToolCallsFromModelText, networkResponseStore } = await import(
-  './network-response-store'
-);
+const { extractVisibleModelText, extractToolCallsFromModelText, networkResponseStore } =
+  await import('./network-response-store');
 
 const fence = '```';
 const call = (name: string, id: number, key: string, value: string) =>
@@ -47,9 +46,11 @@ test('visible text is extracted and thought parts are skipped', () => {
 });
 
 test('streamed SSE-style frames are concatenated', () => {
-  const body = [`data: ${JSON.stringify([[null, 'Hello ']])}`, `data: ${JSON.stringify([[null, 'world']])}`, 'data: [DONE]'].join(
-    '\n',
-  );
+  const body = [
+    `data: ${JSON.stringify([[null, 'Hello ']])}`,
+    `data: ${JSON.stringify([[null, 'world']])}`,
+    'data: [DONE]',
+  ].join('\n');
   assert.equal(extractVisibleModelText(body), 'Hello world');
 });
 
@@ -69,32 +70,62 @@ test('incomplete calls (no function_call_end) are not returned', () => {
   assert.deepEqual(extractToolCallsFromModelText(partial), []);
 });
 
-test('takeCapturedSince only returns a response newer than the submit, and only once', () => {
+const post = (data: Record<string, unknown>) =>
+  messageHandler!({
+    source: fakeWindow,
+    origin: fakeWindow.location.origin,
+    data: { source: 'aistudio-enhancer-response-tap', ...data },
+  });
+const postBody = (startedAt: number, text = visibleText) =>
+  post({
+    type: 'generate-content-complete',
+    url: 'https://aistudio.google.com/$rpc/MakerSuiteService/GenerateContent',
+    body: makerSuiteBody([[null, text]]),
+    startedAt,
+    ts: startedAt + 500,
+  });
+
+test('requests are tracked from start to end, ignoring ones sent before the current prompt', () => {
   networkResponseStore.initialize();
-  assert.ok(messageHandler, 'store listens for response-tap messages');
+  let changes = 0;
+  networkResponseStore.onRequestChange(() => changes++);
 
-  const post = (ts: number) =>
-    messageHandler!({
-      source: fakeWindow,
-      origin: fakeWindow.location.origin,
-      data: {
-        source: 'aistudio-enhancer-response-tap',
-        type: 'generate-content-complete',
-        url: 'https://aistudio.google.com/$rpc/MakerSuiteService/GenerateContent',
-        body: makerSuiteBody([[null, visibleText]]),
-        ts,
-      },
-    });
+  post({ type: 'generate-content-start', id: 1, startedAt: 1000 });
+  assert.equal(networkResponseStore.isRequestInFlightSince(1000), true);
+  assert.equal(networkResponseStore.isRequestInFlightSince(2000), false, 'answers an earlier prompt');
+  assert.equal(networkResponseStore.hasRequestStartedSince(2000), false);
 
-  post(1000);
-  // Previous turn's response (completed before the latest submit at t=2000) must never be reused.
+  post({ type: 'generate-content-start', id: 2, startedAt: 2500 });
+  post({ type: 'generate-content-end', id: 1, startedAt: 1000 });
+  assert.equal(networkResponseStore.isRequestInFlightSince(2000), true, 'the other request is still running');
+
+  post({ type: 'generate-content-end', id: 2, startedAt: 2500 }); // e.g. aborted or rate-limited: no body
+  assert.equal(networkResponseStore.isRequestInFlightSince(0), false);
+  assert.equal(networkResponseStore.hasRequestStartedSince(2000), true);
+  assert.equal(changes, 4);
+  networkResponseStore.cleanup();
+});
+
+test('takeCapturedSince only returns the reply to a request sent after the submit, and only once', () => {
+  networkResponseStore.initialize();
+
+  // An earlier prompt's response, even though it completes (1900 + 500) after the submit at 2000.
+  postBody(1900);
   assert.equal(networkResponseStore.takeCapturedSince(2000), null);
 
-  post(3000);
-  const captured = networkResponseStore.takeCapturedSince(2000);
+  postBody(2010);
+  assert.equal(networkResponseStore.peekCapturedSince(2000)?.toolCalls.length, 2);
+  assert.equal(networkResponseStore.takeCapturedSince(2000)?.toolCalls.length, 2);
+  // Consumed: a second turn cannot pick up the same response again.
+  assert.equal(networkResponseStore.takeCapturedSince(2000), null);
+  networkResponseStore.cleanup();
+});
+
+test('a reply cut off inside a call reports more started than complete calls', () => {
+  networkResponseStore.initialize();
+  postBody(5000, `${visibleText}\n${fence}jsonl\n{"type": "function_call_start", "name": "x", "call_id": 3}\n`);
+  const captured = networkResponseStore.takeCapturedSince(5000);
+  assert.equal(captured?.startedCallCount, 3);
   assert.equal(captured?.toolCalls.length, 2);
-  // Consumed: a second virtualized turn cannot pick up the same response again.
-  assert.equal(networkResponseStore.takeCapturedSince(2000), null);
-
   networkResponseStore.cleanup();
 });

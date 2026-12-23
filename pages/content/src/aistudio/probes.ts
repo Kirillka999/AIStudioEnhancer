@@ -19,6 +19,7 @@ import {
   getRunButtonHost,
   getRunButtonState,
   getRunSettingsHost,
+  getThemeClass,
   getTurnRole,
   isOnChatPage,
   type RunButtonState,
@@ -50,6 +51,18 @@ function sampleRunButton(): void {
 }
 
 export function registerProbes(): void {
+  health.register({
+    id: 'theme-class',
+    title: 'Light / dark theme',
+    assumption: 'AI Studio keeps `dark-theme` or `light-theme` as a class on <body>.',
+    usedBy: 'Colors of tool cards, the message queue bar and the Quote button (fallback: the system theme).',
+    fixIn: `${DOM_FILE}: getThemeClass()`,
+    check: () =>
+      getThemeClass()
+        ? { status: 'ok' }
+        : { status: 'warn', detail: `Neither class is on <body> (class="${document.body.className}")` },
+  });
+
   health.register({
     id: 'run-button',
     title: 'Run button',
@@ -199,7 +212,7 @@ export function registerProbes(): void {
     title: 'Attachments hook',
     assumption:
       "`prompt-attachments-bridge.js` finds AI Studio's prompt service by its un-minified members " +
-      '(`promptText`, `totalTokenCount`, `mediaResolution`, `reset`) and its attachments signal.',
+      '(`totalTokenCount`, `mediaResolution`, `reset`) and its attachments signal.',
     usedBy: 'Keeping draft attachments out of tool results, attachments in queued messages, the Quote button.',
     fixIn:
       'chrome-extension/public/prompt-attachments-bridge.js: installServiceHook() matchers, isPromptAttachmentsService(), resolveAttachmentsSignal(); shared lookup in chrome-extension/public/angular-di-hooks.js',

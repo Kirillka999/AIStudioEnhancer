@@ -15,7 +15,7 @@ import { createLogger } from '@extension/shared/lib/logger';
 import { useUIStore } from '../stores/ui.store';
 import { promptAttachmentsBridge } from './prompt-attachments-bridge';
 import { composerBridge } from './composer-bridge';
-import { getEnclosingTurn, getTurnRole, isThoughtTurn, QUOTE_DISALLOWED_ANCESTORS } from '../aistudio/dom';
+import { isDarkTheme, getEnclosingTurn, getTurnRole, isThoughtTurn, QUOTE_DISALLOWED_ANCESTORS } from '../aistudio/dom';
 
 const logger = createLogger('QuoteSelectionService');
 
@@ -37,19 +37,6 @@ type QuoteRole = 'User' | 'Model' | 'Model Thought' | null;
 interface ActiveQuoteCandidate {
   text: string;
   role: QuoteRole;
-}
-
-function isDarkModeActive(): boolean {
-  if (document.documentElement.classList.contains('dark-theme') || document.body.classList.contains('dark-theme')) {
-    return true;
-  }
-  const bg = window.getComputedStyle(document.body).backgroundColor;
-  const match = bg.match(/\d+/g);
-  if (match && match.length >= 3) {
-    const [r, g, b] = match.map(Number);
-    if ((0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.45) return true;
-  }
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
 }
 
 function nodeToElement(node: Node | null): Element | null {
@@ -273,10 +260,7 @@ export class QuoteSelectionService {
       return;
     }
 
-    if (
-      anchorEl?.closest(DISALLOWED_ANCESTOR_SELECTOR) ||
-      focusEl?.closest(DISALLOWED_ANCESTOR_SELECTOR)
-    ) {
+    if (anchorEl?.closest(DISALLOWED_ANCESTOR_SELECTOR) || focusEl?.closest(DISALLOWED_ANCESTOR_SELECTOR)) {
       this.hideButton();
       return;
     }
@@ -311,7 +295,7 @@ export class QuoteSelectionService {
   }
 
   private ensureButtonMounted(): void {
-    const dark = isDarkModeActive();
+    const dark = isDarkTheme();
     if (this.host && document.contains(this.host) && this.shadow && this.button) {
       if (this.lastThemeDark === dark) return;
     }
@@ -333,18 +317,12 @@ export class QuoteSelectionService {
     if (!this.shadow) return;
     this.lastThemeDark = dark;
 
-    const bg = dark
-      ? 'var(--color-v3-button-container, #2e2e2e)'
-      : 'var(--color-v3-button-container, #ffffff)';
+    const bg = dark ? 'var(--color-v3-button-container, #2e2e2e)' : 'var(--color-v3-button-container, #ffffff)';
     const bgHover = dark
       ? 'var(--color-v3-button-container-high, #3e3e3e)'
       : 'var(--color-v3-button-container-high, #f0f0f0)';
-    const border = dark
-      ? 'var(--color-v3-outline, #3d3d3d)'
-      : 'var(--color-v3-outline, rgba(28, 28, 28, 0.14))';
-    const text = dark
-      ? 'var(--color-v3-text, #ececec)'
-      : 'var(--color-v3-text, #1c1c1c)';
+    const border = dark ? 'var(--color-v3-outline, #3d3d3d)' : 'var(--color-v3-outline, rgba(28, 28, 28, 0.14))';
+    const text = dark ? 'var(--color-v3-text, #ececec)' : 'var(--color-v3-text, #1c1c1c)';
     const shadowVal = dark
       ? '0 4px 14px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3)'
       : '0 4px 14px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08)';

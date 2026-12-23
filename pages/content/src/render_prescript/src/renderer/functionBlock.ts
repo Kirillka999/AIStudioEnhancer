@@ -755,12 +755,7 @@ const AutoExpandUtils = {
 
 // Function block element creation utilities
 const BlockElementUtils = {
-  createFunctionNameSection: (
-    functionName: string,
-    callId: string,
-    isComplete: boolean,
-    isPreExistingIncomplete: boolean,
-  ): HTMLDivElement => {
+  createFunctionNameSection: (functionName: string, callId: string, isComplete: boolean): HTMLDivElement => {
     const functionNameElement = DOMUtils.createElement<HTMLDivElement>('div', 'function-name');
 
     const leftSection = DOMUtils.createElement<HTMLDivElement>('div', 'function-name-left');
@@ -777,7 +772,7 @@ const BlockElementUtils = {
     functionNameText.textContent = functionName;
     functionNameRow.appendChild(functionNameText);
 
-    if (!isComplete && !isPreExistingIncomplete) {
+    if (!isComplete) {
       const spinner = DOMUtils.createElement<HTMLDivElement>('div', 'spinner');
       functionNameRow.appendChild(spinner);
     }
@@ -1059,7 +1054,6 @@ const renderCard = (
   cardId: string,
   cardContent: string,
   cardInfo: { functionName: string | null; callId: string | null; description: string | null; isComplete: boolean },
-  isPreExistingIncomplete: boolean,
 ): void => {
   const isComplete = cardInfo.isComplete;
 
@@ -1099,14 +1093,14 @@ const renderCard = (
     if (justCompleted) {
       blockDiv.classList.remove('function-loading');
       blockDiv.classList.add('function-complete');
-      const spinner = blockDiv.querySelector('.spinner');
-      if (spinner) spinner.remove();
+      blockDiv.querySelector('.spinner')?.remove();
+      clearInterrupted(blockDiv);
     } else if (justBecameIncomplete && !blockDiv.classList.contains('function-complete')) {
       blockDiv.classList.remove('function-complete');
       blockDiv.classList.add('function-loading');
     }
   } else {
-    if (!isComplete && !isPreExistingIncomplete) {
+    if (!isComplete) {
       blockDiv.classList.add('function-loading');
     }
   }
@@ -1115,12 +1109,7 @@ const renderCard = (
 
   let functionNameElement = cachedElements.functionNameElement;
   if (!functionNameElement) {
-    functionNameElement = BlockElementUtils.createFunctionNameSection(
-      functionName,
-      callId,
-      isComplete,
-      isPreExistingIncomplete,
-    );
+    functionNameElement = BlockElementUtils.createFunctionNameSection(functionName, callId, isComplete);
     blockDiv.appendChild(functionNameElement);
     cachedElements.functionNameElement = functionNameElement;
     elementQueryCache.set(blockDiv, { ...cachedElements, lastCacheTime: Date.now() });
@@ -1273,10 +1262,26 @@ const renderCard = (
   }
 };
 
+const clearInterrupted = (card: HTMLElement): void => {
+  card.classList.remove('function-stalled');
+  card.querySelector('.stalled-indicator')?.remove();
+};
+
+/** The reply ended before this call was complete: say so instead of spinning forever. Undone if it completes. */
+export const setCardInterrupted = (card: HTMLElement): void => {
+  if (card.classList.contains('function-stalled')) return;
+  card.classList.remove('function-loading');
+  card.classList.add('function-stalled');
+  card.querySelector('.spinner')?.remove();
+  const indicator = DOMUtils.createElement<HTMLDivElement>('div', 'stalled-indicator');
+  indicator.textContent = 'The reply ended before this tool call was complete, so it did not run.';
+  card.appendChild(indicator);
+};
+
 /**
  * Main function to render a function call block
  */
-export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { current: boolean }): boolean => {
+export const renderFunctionCall = (block: HTMLPreElement): boolean => {
   // With the default ['pre', 'code'] targets a <code> inside a <pre> is a second target for the same
   // call; rendering both stacks duplicate cards (and the outer pre then re-parses the inner card's text).
   if (block.parentElement?.closest(CONFIG.targetSelectors.join(', '))) return false;
@@ -1321,44 +1326,22 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
   const blockId =
     block.getAttribute('data-block-id') || `block-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
-  // Skip if resyncing or already complete and stable
-  if ((window as any).resyncingBlocks?.has(blockId)) {
-    if (CONFIG.debug) logger.debug(`Skipping render for resyncing block ${blockId}`);
-    return false;
-  }
+  // One jsonl block may carry several calls, each with its own card (blockId, blockId-s1, blockId-s2, ...).
+  const segments = functionInfo.detectedBlockType === 'json' ? splitJSONFunctionSegments(getBlockText(block)) : [];
+  const cardIdOf = (index: number) => (index === 0 ? blockId : `${blockId}-s${index}`);
 
-  const existingFunctionBlock = document.querySelector(`.function-block[data-block-id="${blockId}"]`);
-  // AND with the whole-block completion (now count-based) so a multi-call block whose
-  // FIRST card completed but whose later cards are still streaming is not frozen.
-  // For single-call blocks this is unchanged: the completing render still runs (the
-  // div is not yet .function-complete at that point), later renders skip.
-  if (
-    existingFunctionBlock &&
-    existingFunctionBlock.classList.contains('function-complete') &&
-    functionInfo.isComplete
-  ) {
-    if (CONFIG.debug) logger.debug(`Skipping render for completed block ${blockId}`);
-    return false;
-  }
+  // Nothing left to do once the block and the card of its last call are complete.
+  const lastCard = document.querySelector(
+    `.function-block[data-block-id="${cardIdOf(Math.max(0, segments.length - 1))}"]`,
+  );
+  if (functionInfo.isComplete && lastCard?.classList.contains('function-complete')) return false;
 
-  const preExistingIncompleteBlocks = (window as any).preExistingIncompleteBlocks || new Set<string>();
-  const isPreExistingIncomplete = preExistingIncompleteBlocks.has(blockId);
-
-  // Multi-call block (jsonl only): one message may carry several function-call
-  // groups. Render one card per group and stop; the single-card path below stays
-  // byte-identical for XML and single-group JSON (this branch is never entered there).
-  if (functionInfo.detectedBlockType === 'json') {
-    const rawContentForSplit = getBlockText(block);
-    const segments = splitJSONFunctionSegments(rawContentForSplit);
-    if (segments.length > 1) {
-      processedElements.add(block);
-      block.setAttribute('data-block-id', blockId);
-      segments.forEach((seg, i) => {
-        const cardId = i === 0 ? blockId : `${blockId}-s${i}`;
-        renderCard(block, cardId, seg, analyzeJSONSegment(seg), isPreExistingIncomplete);
-      });
-      return true;
-    }
+  // The single-card path below handles XML and single-call JSON.
+  if (segments.length > 1) {
+    processedElements.add(block);
+    block.setAttribute('data-block-id', blockId);
+    segments.forEach((seg, i) => renderCard(block, cardIdOf(i), seg, analyzeJSONSegment(seg)));
+    return true;
   }
 
   let existingDiv = renderedFunctionBlocks.get(blockId);
@@ -1435,8 +1418,8 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
     if (justCompleted) {
       blockDiv.classList.remove('function-loading');
       blockDiv.classList.add('function-complete');
-      const spinner = blockDiv.querySelector('.spinner');
-      if (spinner) spinner.remove();
+      blockDiv.querySelector('.spinner')?.remove();
+      clearInterrupted(blockDiv);
     } else if (justBecameIncomplete && !blockDiv.classList.contains('function-complete')) {
       // Only transition to incomplete if the block wasn't already marked as complete
       // This prevents flickering from temporary state changes
@@ -1444,7 +1427,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
       blockDiv.classList.add('function-loading');
     }
   } else {
-    if (!functionInfo.isComplete && !isPreExistingIncomplete) {
+    if (!functionInfo.isComplete) {
       blockDiv.classList.add('function-loading');
     }
 
@@ -1460,12 +1443,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
   // Handle function name creation or update
   let functionNameElement = cachedElements.functionNameElement;
   if (!functionNameElement) {
-    functionNameElement = BlockElementUtils.createFunctionNameSection(
-      functionName,
-      callId,
-      functionInfo.isComplete,
-      isPreExistingIncomplete,
-    );
+    functionNameElement = BlockElementUtils.createFunctionNameSection(functionName, callId, functionInfo.isComplete);
     blockDiv.appendChild(functionNameElement);
 
     cachedElements.functionNameElement = functionNameElement;

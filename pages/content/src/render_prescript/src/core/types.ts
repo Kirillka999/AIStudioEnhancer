@@ -11,36 +11,8 @@ export interface FunctionCallRendererConfig {
   enableDirectMonitoring: boolean;
   streamingContainerSelectors: string[];
   function_result_selector?: string[];
-  updateThrottle: number;
-  streamingMonitoringInterval: number;
-  largeContentThreshold: number;
-  progressiveUpdateInterval: number;
   maxContentPreviewLength: number;
-  usePositionFixed: boolean;
-  stabilizeTimeout: number;
   debug: boolean;
-  // Theme detection
-  useHostTheme: boolean;
-  // Stalled stream detection
-  enableStalledStreamDetection: boolean;
-  stalledStreamTimeout: number;
-  stalledStreamCheckInterval: number;
-}
-
-/**
- * Parameter data extracted from function calls
- */
-export interface Parameter {
-  name: string;
-  value: string;
-  isComplete: boolean;
-  isNew?: boolean;
-  isStreaming?: boolean;
-  originalContent?: string;
-  isLargeContent?: boolean;
-  contentLength?: number;
-  truncated?: boolean;
-  isIncompleteTag?: boolean;
 }
 
 /**
@@ -58,11 +30,4 @@ export interface FunctionInfo {
   invokeName?: string;
   textContent?: string;
   description?: string;
-}
-
-/**
- * Interface for tracking partial parameter state during streaming
- */
-export interface PartialParameterState {
-  [paramName: string]: string;
 }
