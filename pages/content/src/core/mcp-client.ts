@@ -405,12 +405,6 @@ class McpClient {
       const errorMessage = error instanceof Error ? error.message : String(error);
       logMessage(`Tool call failed: ${toolName} - ${errorMessage}`);
 
-      // Check if this is a connection-related error
-      if (this.isConnectionError(errorMessage)) {
-        logMessage(`Tool call failed due to connection issue, updating connection status`);
-        connectionStore.setDisconnected(`Tool call failed: ${errorMessage}`);
-      }
-
       // Schema-on-error: if this looks like a validation error and we know the
       // tool's schema client-side, append it so the model can self-correct.
       const failedTool = useToolStore.getState().availableTools.find(x => x.name === toolName);
@@ -442,27 +436,6 @@ class McpClient {
     const tool = useToolStore.getState().availableTools.find(t => t.name === toolName);
     if (!tool) return;
     item.text = `${text}\n\nExpected input_schema for ${toolName}:\n${JSON.stringify(tool.input_schema, null, 2)}`;
-  }
-
-  /**
-   * Check if an error message indicates a connection problem
-   */
-  private isConnectionError(errorMessage: string): boolean {
-    const connectionErrorPatterns = [
-      // Not /timeout/: a tool that exceeds its time limit says nothing about the connection
-      // (the background's own health check reports real drops).
-      /connection refused/i,
-      /econnrefused/i,
-      /network ?error/i,
-      /server unavailable/i,
-      /could not connect/i,
-      /connection failed/i,
-      /transport error/i,
-      /fetch failed/i,
-      /chrome runtime error/i,
-    ];
-
-    return connectionErrorPatterns.some(pattern => pattern.test(errorMessage));
   }
 
   /**

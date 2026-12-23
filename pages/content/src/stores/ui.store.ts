@@ -5,6 +5,8 @@ import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('useUIStore');
 
+const STORAGE_KEY = 'aistudio-enhancer-ui-store';
+
 interface UIState {
   preferences: UserPreferences;
   mcpEnabled: boolean; // Separate MCP toggle state that persists across page refreshes
@@ -111,7 +113,7 @@ export const useUIStore = create<UIState>()(
         },
       }),
       {
-        name: 'aistudio-enhancer-ui-store',
+        name: STORAGE_KEY,
         storage: createJSONStorage(() => localStorage),
         partialize: state => ({
           preferences: state.preferences,
@@ -144,3 +146,8 @@ export const useUIStore = create<UIState>()(
     { name: 'UIStore', store: 'ui' },
   ),
 );
+
+// Every change saves all settings, so a tab with old values would undo the changes made in another tab.
+window.addEventListener('storage', e => {
+  if (e.key === STORAGE_KEY) void useUIStore.persist.rehydrate();
+});

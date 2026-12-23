@@ -59,11 +59,9 @@ export const processFunctionCalls = (): number => {
   return processedCount;
 };
 
-// XML or (lenient, possibly partial/streaming) JSON function-call text. textContent is read once by
+// Text of a tool call, possibly only its beginning. textContent is read once by
 // the caller; the regex avoids trim() copying large subtrees' text.
 const hasCallPattern = (text: string, allowArray = false): boolean =>
-  text.includes('<function_calls>') ||
-  text.includes('<invoke') ||
   (text.includes('"type"') && (text.includes('function_call') || text.includes('parameter'))) ||
   (text.length < 50 && (allowArray ? /^\s*[{[]/ : /^\s*\{/).test(text));
 

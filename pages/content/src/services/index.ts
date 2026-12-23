@@ -16,7 +16,7 @@ import { typeAnywhereService } from './type-anywhere.service';
 import { winterEffectsService } from './winter-effects.service';
 import { runSettingsUiService } from '../components/runSettings';
 import { chatNavigation } from '../aistudio/navigation';
-import { registerProbes, startProbeSampling, stopProbeSampling } from '../aistudio/probes';
+import { registerProbes, startProbeSampling } from '../aistudio/probes';
 
 const logger = createLogger('Services Index');
 
@@ -57,28 +57,5 @@ export async function initializeAllServices(): Promise<void> {
   } catch (error) {
     logger.error('[Services] Error initializing services:', error);
     throw error;
-  }
-}
-
-export async function cleanupAllServices(): Promise<void> {
-  logger.debug('[Services] Cleaning up all application services...');
-
-  try {
-    runSettingsUiService.cleanup();
-    toolTurnOrchestrator.cleanup();
-    systemInstructionsService.cleanup();
-    customSttService.cleanup();
-    typeAnywhereService.cleanup();
-    quoteSelectionService.cleanup();
-    composerBridge.cleanup();
-    winterEffectsService.cleanup();
-    abTestBlockerService.cleanup();
-    networkResponseStore.cleanup();
-    chatNavigation.stop();
-    stopProbeSampling();
-
-    logger.debug('[Services] All services cleaned up successfully');
-  } catch (error) {
-    logger.error('[Services] Error cleaning up services:', error);
   }
 }

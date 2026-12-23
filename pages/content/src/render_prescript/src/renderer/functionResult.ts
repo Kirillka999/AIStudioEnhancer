@@ -7,7 +7,6 @@ import { createLogger } from '@extension/shared/lib/logger';
 const logger = createLogger('FunctionResultRenderer');
 
 export const processedResultElements = new WeakSet<HTMLElement>();
-export const renderedFunctionResults = new Map<string, HTMLDivElement>();
 
 /**
  * Common interface for expandable content configuration
@@ -58,7 +57,7 @@ const createExpandableHeader = (
   config: ExpandableConfig,
 ): { header: HTMLDivElement; expandButton: HTMLButtonElement } => {
   const header = document.createElement('div');
-  header.className = config.className.includes('system') ? 'function-name system-header' : 'function-name';
+  header.className = 'function-name';
 
   // Create left section
   const leftSection = document.createElement('div');
@@ -187,73 +186,6 @@ const replaceBlockContent = (block: HTMLElement, newContent: HTMLElement): void 
 };
 
 /**
- * Renders a system message box
- *
- * @param block HTML element to render the system message in
- * @param content The system message content
- */
-const renderSystemMessageBox = (block: HTMLElement, content: string): void => {
-  try {
-    // Generate a unique ID for this block
-    const blockId = `system-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-    block.setAttribute('data-block-id', blockId);
-
-    // Create container
-    const systemContainer = createThemedContainer('function-block system-message-container', blockId);
-
-    // Create header and expand button
-    const config: ExpandableConfig = {
-      blockId,
-      className: 'system-message-container',
-      headerText: 'AIStudioEnhancer context',
-      expandTitle: 'Expand system message',
-      collapseTitle: 'Collapse system message',
-    };
-
-    const { header, expandButton } = createExpandableHeader(config);
-    const expandableContent = createExpandableContent();
-    const contentArea = createThemedContentArea('param-value system-message-content');
-
-    // Add the system message content with proper newline handling
-    // Force proper text formatting to override any website CSS
-    contentArea.style.whiteSpace = 'pre-wrap';
-    contentArea.style.wordBreak = 'break-word';
-    contentArea.style.overflowWrap = 'break-word';
-    contentArea.style.fontFamily =
-      'var(--font-system), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    // Chip flush sends "<user text>\n\n---\n<instructions/context>": keep the user's own words
-    // visible and fold only the appended part behind the toggle.
-    // Use the separator right before the instructions, not a "---" the user typed themselves.
-    const sysIdx = content.search(/<system>/i);
-    const sep = sysIdx < 0 ? content.indexOf('\n---\n') : content.lastIndexOf('\n---\n', sysIdx);
-    const userText = sep > 0 ? content.slice(0, sep).trim() : '';
-    contentArea.textContent = userText ? content.slice(sep + 5).trim() : content;
-    expandableContent.appendChild(contentArea);
-
-    // Setup expand/collapse functionality
-    setupExpandCollapse(systemContainer, expandableContent, expandButton, config);
-    header.onclick = expandButton.onclick;
-
-    // Add components to container
-    systemContainer.appendChild(header);
-    systemContainer.appendChild(expandableContent);
-
-    if (userText) {
-      const wrapper = document.createElement('div');
-      const text = document.createElement('div');
-      text.className = 'system-message-user-text';
-      text.textContent = userText;
-      wrapper.append(text, systemContainer);
-      replaceBlockContent(block, wrapper);
-    } else {
-      replaceBlockContent(block, systemContainer);
-    }
-  } catch (e) {
-    logger.error('[renderSystemMessageBox] Error rendering system message:', e);
-  }
-};
-
-/**
  * Renders different content types in the function result
  */
 const renderFunctionResultContent = (resultContent: string, contentArea: HTMLDivElement): void => {
@@ -365,25 +297,7 @@ export const renderFunctionResult = (block: HTMLElement): boolean => {
     // Mark as processed to avoid duplicate processing
     processedResultElements.add(block);
 
-    // Get the content of the block
-    // let content = block.textContent || '';
-    let content = block.textContent || '';
-
-    // Check if it contains AIStudioEnhancer system message tags
-    if (
-      content.includes('<SYSTEM>') ||
-      content.includes('</SYSTEM>') ||
-      content.includes('<system>') ||
-      content.includes('</system>')
-    ) {
-      // Extract content between SYSTEM tags
-      const systemMatch = content;
-      if (systemMatch) {
-        const systemContent = systemMatch.trim();
-        renderSystemMessageBox(block, systemContent);
-        return true;
-      }
-    }
+    const content = block.textContent || '';
 
     // Check if it's a function result
     if (!content.includes('<function_result') && !content.includes('</function_result>')) {
@@ -428,7 +342,6 @@ export const renderFunctionResult = (block: HTMLElement): boolean => {
 
         const resultContainer = createExpandableBlock(config, contentArea);
         wrapper.appendChild(resultContainer);
-        renderedFunctionResults.set(itemId, resultContainer);
       });
 
       // Replace the original block with our rendered version(s)

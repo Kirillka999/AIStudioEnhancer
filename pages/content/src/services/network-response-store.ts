@@ -123,8 +123,10 @@ export function extractToolCallsFromModelText(text: string): NetworkExtractedToo
   if (!text || !text.includes('function_call_start')) return [];
 
   const results: NetworkExtractedToolCall[] = [];
-  // Fences count only at the start of a line: call arguments may contain ``` themselves.
-  const fenceRegex = /^[ \t]*```(?:jsonl|json)?[ \t]*\r?\n([\s\S]*?)^[ \t]*```/gim;
+  // Every code block has to match, whatever its language, or its closing fence is taken for an opening one.
+  // Fences count only at the start of a line: call arguments may contain ``` themselves. The last block may
+  // have no closing fence.
+  const fenceRegex = /^[ \t]*```[^\n`]*\n([\s\S]*?)(?:^[ \t]*```[ \t]*\r?$|$(?![\s\S]))/gm;
   let match: RegExpExecArray | null;
 
   while ((match = fenceRegex.exec(text)) !== null) {

@@ -501,16 +501,11 @@ async function handleMcpMessage(
         const { forceRefresh = false } = payload as GetToolsRequest;
         logger.debug(`Getting tools (forceRefresh: ${forceRefresh})`);
 
-        let mcpTools: any[] = [];
-        try {
-          mcpTools = await getSourceTools(forceRefresh);
-          logger.debug(`Returning ${mcpTools.length} tools to content script`);
-          // A refresh can change which servers fail; the reply has the tools only.
-          if (forceRefresh && mcpMode === 'relay') broadcastToolsUpdateToContentScripts(mcpTools);
-        } catch (error) {
-          logger.error('[Background] Error getting tools:', error);
-          mcpTools = [];
-        }
+        // A failure has to reach the page as one: an empty list would erase the tools from System Instructions.
+        const mcpTools = await getSourceTools(forceRefresh);
+        logger.debug(`Returning ${mcpTools.length} tools to content script`);
+        // A refresh can change which servers fail; the reply has the tools only.
+        if (forceRefresh && mcpMode === 'relay') broadcastToolsUpdateToContentScripts(mcpTools);
 
         result = mcpTools;
         break;

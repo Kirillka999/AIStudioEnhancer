@@ -407,14 +407,6 @@ const baseStyles = `
     transform: translate3d(0,0,0); /* Hardware acceleration for scrolling */
   }
 
-  /* Specific styles for system message content */
-  .system-message-content {
-    white-space: pre-wrap !important;
-    word-break: break-word !important;
-    overflow-wrap: break-word !important;
-    font-family: var(--font-system) !important;
-  }
-
   /* Specific styles for function result content */
   .function-result-content {
     white-space: pre-wrap !important;
@@ -942,35 +934,6 @@ const baseStyles = `
     background-color: rgba(242, 139, 130, 0.1);
   }
   
-  /* Consolidated language tag theme styles */
-  .function-block.theme-light .language-tag,
-  .function-block:not(.theme-dark) .language-tag {
-    background: var(--light-primary-surface);
-    color: var(--light-primary);
-  }
-  
-  .function-block.theme-dark .language-tag {
-    background: var(--dark-primary-surface);
-    color: var(--dark-text);
-  }
-  
-  .language-tag {
-    display: inline-block;
-    padding: 2px 6px;
-    border-radius: var(--border-radius-sm);
-    font-size: var(--spacing-md);
-    margin-bottom: var(--spacing-sm);
-    font-family: var(--font-system);
-    contain: layout style;
-    will-change: transform;
-    transform: translate3d(0, 0, 0);
-    transition: all var(--transition-normal);
-  }
-  
-  .language-tag:hover {
-    transform: scale(1.02) translate3d(0, 0, 0);
-  }
-  
   /* Optimized XML pre element */
   .xml-pre {
     white-space: pre-wrap;
@@ -1335,7 +1298,6 @@ const baseStyles = `
   .function-block.exec-success,
   .function-block.exec-error,
   .function-block.auto-expanded { border-left-width: 1px !important; }
-  .function-block .language-tag,
   .function-block .function-name .call-id { display: none; }
 
   ms-code-block .function-block {
@@ -1563,39 +1525,31 @@ const baseStyles = `
     padding: 8px 12px;
   }
 
-  /* Folded context in sent user messages */
-  .function-block.system-message-container,
+  /* Tool results in sent user messages */
   .function-block.function-result-container {
     display: block;
     width: fit-content !important;
     align-self: flex-start;
     max-width: 100%;
-    margin: 6px 0 0;
+    margin: 0;
     border-radius: 999px;
   }
   /* Hidden body must not widen the collapsed pill */
-  .function-block.system-message-container:not(.expanded) .expandable-content,
   .function-block.function-result-container:not(.expanded) .expandable-content { display: none !important; }
-  .function-block.system-message-container.expanded,
   .function-block.function-result-container.expanded {
     display: block;
     width: 100% !important;
     border-radius: 12px;
   }
-  .function-block.system-message-container .function-name,
   .function-block.function-result-container .function-name {
     min-height: 0;
     padding: 4px 6px 4px 12px;
     font-size: 12.5px;
     opacity: 0.75;
   }
-  .function-block.system-message-container .function-name-text,
   .function-block.function-result-container .function-name-text { font-family: inherit; font-size: 12.5px; }
-  .function-block.system-message-container .expand-button,
   .function-block.function-result-container .expand-button { min-width: 22px; height: 22px; }
-  .function-block .system-message-content,
   .function-block .function-result-content { max-height: 320px; font-size: 12px !important; }
-  .system-message-user-text { white-space: pre-wrap; word-break: break-word; }
 
   /* Read-only automatic execution status badge (replaces manual Run button) */
   .function-block .mcp-exec-status-badge {

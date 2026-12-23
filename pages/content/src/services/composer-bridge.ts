@@ -101,7 +101,7 @@ export class ComposerBridge {
   private queuedMessages: QueuedUserMessage[] = [];
   private turnIssue: TurnIssue | null = null;
   private isToolsRunningFn: () => boolean = () => false;
-  private cancelToolsFn: () => void = () => {};
+  private onStopFn: () => void = () => {};
   private beforeUserSubmitHook: (() => Promise<void>) | null = null;
   private isDictatingFn: () => boolean = () => false;
   private lastSttPartial = '';
@@ -133,8 +133,9 @@ export class ComposerBridge {
     this.isToolsRunningFn = fn;
   }
 
-  public setToolsCancelHandler(fn: () => void): void {
-    this.cancelToolsFn = fn;
+  /** Called when the user presses Stop, AI Studio's own or ours. */
+  public setStopHandler(fn: () => void): void {
+    this.onStopFn = fn;
   }
 
   public setBeforeUserSubmitHook(fn: (() => Promise<void>) | null): void {
@@ -370,26 +371,12 @@ export class ComposerBridge {
     const attState = promptAttachmentsBridge.getCachedState();
     const hasUserText = Boolean(userTa && userTa.value.trim().length > 0);
     const hasUserContent = hasUserText || attState.count > 0 || this.isDictatingFn();
-    const canQueueSubmit = hasUserContent && !attState.hasPreparing;
 
+    // While Gemini or tools are busy there is always a way to stop them. Only with something to queue does
+    // our Run button take that place. AI Studio shows its own Stop while generating; for tools we show ours.
     let desiredMode: 'none' | 'stop' | 'run' = 'none';
-
-    if (queuesOn) {
-      // With Message queues enabled:
-      // - When busy (generating or running tools): Run button is always active & queues on click.
-      // - When idle: native ms-run-button handles normal Run.
-      if (modelGenerating || toolsBusy) {
-        desiredMode = 'run';
-      }
-    } else {
-      // With Message queues disabled (original AI Studio behavior):
-      // - While model generates: native ms-run-button already renders spinner + Stop.
-      // - While MCP tools execute (after model turn finished): show identical spinner + Stop
-      //   override button that cancels the active tool batch on click.
-      if (!modelGenerating && toolsBusy) {
-        desiredMode = 'stop';
-      }
-    }
+    if (queuesOn && hasUserContent && (modelGenerating || toolsBusy)) desiredMode = 'run';
+    else if (toolsBusy && !modelGenerating) desiredMode = 'stop';
 
     if (desiredMode === 'none') {
       if (runHost.classList.contains(RUN_HOST_HIDDEN_CLASS)) {
@@ -414,7 +401,7 @@ export class ComposerBridge {
         e.preventDefault();
         e.stopPropagation();
         if (this.lastOverrideMode === 'stop') {
-          this.cancelToolsFn();
+          this.onStopFn();
           this.syncRunButtonPresentation();
         } else if (this.lastOverrideMode === 'run') {
           void this.handleUserSubmit();
@@ -457,7 +444,7 @@ export class ComposerBridge {
           '<span class="material-symbols-outlined notranslate ase-run-key-icon" aria-hidden="true">keyboard_return</span>';
         this.lastOverrideMode = 'run';
       }
-      if (canQueueSubmit) {
+      if (!attState.hasPreparing) {
         if (btn.hasAttribute('aria-disabled')) btn.removeAttribute('aria-disabled');
         if (btn.classList.contains('ase-run-override-btn--muted')) {
           btn.classList.remove('ase-run-override-btn--muted');
@@ -468,8 +455,7 @@ export class ComposerBridge {
         if (!btn.classList.contains('ase-run-override-btn--muted')) {
           btn.classList.add('ase-run-override-btn--muted');
         }
-        const nextTitle = attState.hasPreparing ? 'Waiting for attachments to finish preparing...' : '';
-        if (btn.title !== nextTitle) btn.title = nextTitle;
+        btn.title = 'Waiting for attachments to finish preparing...';
       }
     }
   }
@@ -760,8 +746,9 @@ export class ComposerBridge {
       const runBtn = isRunButton(target);
       if (!runBtn) return;
 
-      // Never intercept Stop button clicks while Gemini is generating!
+      // While Gemini is generating this is AI Studio's Stop button: let the click through.
       if (this.isModelGenerating()) {
+        this.onStopFn();
         return;
       }
 

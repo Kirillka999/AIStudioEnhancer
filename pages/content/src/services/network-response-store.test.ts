@@ -54,6 +54,17 @@ test('streamed SSE-style frames are concatenated', () => {
   assert.equal(extractVisibleModelText(body), 'Hello world');
 });
 
+test('a call is found after an ordinary code block, and when its own block is not closed', () => {
+  const python = `${fence}python\nprint("hi")\n${fence}\n`;
+  const block = `${fence}jsonl\n${call('read_file', 1, 'path', '/a.txt')}\n`;
+  for (const text of [`${python}Now the call:\n${block}${fence}\n`, python + block]) {
+    assert.deepEqual(
+      extractToolCallsFromModelText(text).map(c => c.params),
+      [{ path: '/a.txt' }],
+    );
+  }
+});
+
 test('tool calls are parsed from fenced JSONL with their call ids and params', () => {
   const calls = extractToolCallsFromModelText(visibleText);
   assert.deepEqual(

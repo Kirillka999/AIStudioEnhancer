@@ -42,10 +42,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Prepare workspace & type-check
+      - name: Prepare workspace, type-check & test
         run: |
           pnpm turbo ready
           pnpm type-check
+          pnpm -F @extension/content-script test
 
       - name: Build Chrome zip
         run: |

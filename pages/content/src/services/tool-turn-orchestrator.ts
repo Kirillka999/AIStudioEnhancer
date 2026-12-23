@@ -50,6 +50,7 @@ import {
   setCardInterrupted,
   type RenderedFunctionCallMeta,
 } from '../render_prescript/src/index';
+import { findUnreadableParameter } from '../render_prescript/src/parser/jsonFunctionParser';
 
 const logger = createLogger('ToolTurnOrchestrator');
 
@@ -76,11 +77,11 @@ interface SettledToolCall {
 }
 
 /**
- * Errors raised by the extension's own MCP transport when the server cannot be reached (as opposed to
- * a tool that ran and failed). Such calls never executed, so retrying beats reporting them to Gemini.
+ * True if the call certainly never reached the server, so running it again is safe. An `MCP error` is the
+ * answer to a request that was sent: the tool may have run, even if the text mentions a lost connection.
  */
-const CONNECTION_ERROR_RE =
-  /not connected to (?:mcp|any mcp) server|networkerror|failed to fetch|econnrefused|connection (?:closed|lost|refused)/i;
+const didNotReachServer = (error: string): boolean =>
+  /not connected to (?:mcp|any mcp) server|networkerror|failed to fetch/i.test(error) && !error.includes('MCP error ');
 
 /**
  * Unattended operation: a stalled turn retries by itself. Tools that could not reach the MCP server
@@ -136,13 +137,9 @@ function formatToolError(err: unknown): string {
   return raw;
 }
 
-/** Tool-call cards of a turn, in order (result and system-message cards share the same base class). */
+/** Tool-call cards of a turn, in order (result cards share the same base class). */
 function getCallCards(turn: HTMLElement): HTMLElement[] {
-  return Array.from(
-    turn.querySelectorAll<HTMLElement>(
-      '.function-block:not(.system-message-container):not(.function-result-container)',
-    ),
-  );
+  return Array.from(turn.querySelectorAll<HTMLElement>('.function-block:not(.function-result-container)'));
 }
 
 export class ToolTurnOrchestrator {
@@ -153,6 +150,8 @@ export class ToolTurnOrchestrator {
   private pendingVirtualizedTurnId: string | null = null;
   private deferredCardResults = new Map<string, DeferredCardResult[]>();
   private wasGenerating = false;
+  /** The user pressed Stop on the current reply: its tool calls must not run. */
+  private isStoppedByUser = false;
   /** When the prompt that produced the turn currently being generated was submitted. */
   private lastPromptSubmittedAt = 0;
   /** True while tool results are being sent (including the pauses between retries). */
@@ -215,13 +214,21 @@ export class ToolTurnOrchestrator {
     ];
 
     composerBridge.setToolsRunningProvider(() => this.isRunningTools());
-    composerBridge.setToolsCancelHandler(() => this.cancelActiveBatch());
+    composerBridge.setStopHandler(() => {
+      if (composerBridge.isModelGenerating()) {
+        this.isStoppedByUser = true; // AI Studio ends the reply itself, see onModelTurnCompleted
+        return;
+      }
+      this.cancelActiveBatch();
+      void composerBridge.flushQueueIfIdle();
+    });
 
     this.snapshotExistingTurns();
 
     this.promptSubmittedHandler = (ev: Event) => {
       const detail = (ev as CustomEvent<{ isSystem?: boolean; submittedAt?: number }>).detail;
       this.lastPromptSubmittedAt = detail?.submittedAt ?? Date.now();
+      this.isStoppedByUser = false;
       // Any successful submit (tool results or a new user message) supersedes a pending issue.
       composerBridge.clearTurnIssue();
       // Normally the request has started by now. If not (or the response tap is broken), stay busy until it does.
@@ -322,6 +329,7 @@ export class ToolTurnOrchestrator {
   private handleNavigation(): void {
     // Responses to requests of the previous chat must not be taken for replies in this one.
     this.lastPromptSubmittedAt = Date.now();
+    this.isStoppedByUser = false;
     this.typedReply = null;
     logger.debug('Detected URL navigation — resetting orchestrator state and snapshotting turns');
     this.cancelActiveBatch();
@@ -581,6 +589,18 @@ export class ToolTurnOrchestrator {
       const isSameChat = chatNavigation.trackCurrentChat();
 
       const lastTurn = getLatestNonThoughtTurn();
+      if (this.isStoppedByUser) {
+        this.isStoppedByUser = false;
+        networkResponseStore.takeCapturedSince(this.lastPromptSubmittedAt);
+        if (lastTurn) {
+          this.processedTurnIds.add(lastTurn.id);
+          this.collectToolCallsFromTurn(lastTurn).forEach(c =>
+            setCardExecutionResult(c.blockEl!, false, 'Cancelled by user'),
+          );
+        }
+        await this.finishWithoutTools();
+        return;
+      }
       if (!lastTurn || !this.isModelTurn(lastTurn)) {
         const captured = networkResponseStore.peekCapturedSince(this.lastPromptSubmittedAt);
         // Tool calls are worth a long wait: in a hidden tab a long thought block is typed out very slowly.
@@ -620,11 +640,7 @@ export class ToolTurnOrchestrator {
             logger.debug(
               `Virtualized turn ${turnId} resolved via network tap with ${captured.toolCalls.length} tool call(s); flushing queue`,
             );
-            this.isSettlingTurn = false;
-            this.awaitingGenerationUntil = 0;
-            this.wasGenerating = false;
-            composerBridge.syncRunButtonPresentation();
-            await composerBridge.flushQueueIfIdle();
+            await this.finishWithoutTools();
             return;
           }
           logger.debug(
@@ -675,11 +691,7 @@ export class ToolTurnOrchestrator {
         logger.debug(
           `Turn ${turnId} finished with ${calls.length} tool call(s) (mcpEnabled=${mcpEnabled}); flushing user queue`,
         );
-        this.isSettlingTurn = false;
-        this.awaitingGenerationUntil = 0;
-        this.wasGenerating = false;
-        composerBridge.syncRunButtonPresentation();
-        await composerBridge.flushQueueIfIdle();
+        await this.finishWithoutTools();
         return;
       }
 
@@ -689,6 +701,15 @@ export class ToolTurnOrchestrator {
       this.isSettlingTurn = false;
       composerBridge.syncRunButtonPresentation();
     }
+  }
+
+  /** No tools to run after this reply: hand over to the user's queued messages. */
+  private async finishWithoutTools(): Promise<void> {
+    this.isSettlingTurn = false;
+    this.awaitingGenerationUntil = 0;
+    this.wasGenerating = false;
+    composerBridge.syncRunButtonPresentation();
+    await composerBridge.flushQueueIfIdle();
   }
 
   private async executeTurnBatch(turnId: string, calls: CollectedToolCall[]): Promise<void> {
@@ -718,52 +739,34 @@ export class ToolTurnOrchestrator {
     }
 
     const settledPromises = calls.map(async (call): Promise<SettledToolCall> => {
+      const { callId, functionName, params, rawContent } = call.meta;
       const t0 = performance.now();
+      const showOnCard = (ok: boolean, rawResult: any) => {
+        if (batch.cancelled) return;
+        const durationMs = performance.now() - t0;
+        if (call.blockEl && document.contains(call.blockEl)) {
+          setCardExecutionResult(call.blockEl, ok, rawResult, durationMs);
+        } else {
+          deferredForTurn.push({ callId, functionName, ok, rawResult, durationMs });
+        }
+      };
       try {
-        const result = await mcpClient.callTool(call.meta.functionName, call.meta.params);
-        const durationMs = performance.now() - t0;
-        const rawText = extractRawResultText(result);
-        if (!batch.cancelled) {
-          if (call.blockEl && document.contains(call.blockEl)) {
-            setCardExecutionResult(call.blockEl, true, result, durationMs);
-          } else {
-            deferredForTurn.push({
-              callId: call.meta.callId,
-              functionName: call.meta.functionName,
-              ok: true,
-              rawResult: result,
-              durationMs,
-            });
-          }
+        const unreadable = findUnreadableParameter(rawContent);
+        if (unreadable) {
+          throw new Error(
+            `The value of "${unreadable}" is not valid JSON (probably an unescaped quote). The tool did not run.`,
+          );
         }
-        return {
-          callId: call.meta.callId,
-          functionName: call.meta.functionName,
-          ok: true,
-          output: rawText,
-        };
+        const result = await mcpClient.callTool(functionName, params);
+        const output = extractRawResultText(result);
+        // A tool that ran and failed answers with a normal result marked `isError`.
+        if (result?.isError === true) showOnCard(false, output);
+        else showOnCard(true, result);
+        return { callId, functionName, ok: true, output };
       } catch (err) {
-        const durationMs = performance.now() - t0;
         const errorMsg = formatToolError(err);
-        if (!batch.cancelled) {
-          if (call.blockEl && document.contains(call.blockEl)) {
-            setCardExecutionResult(call.blockEl, false, errorMsg, durationMs);
-          } else {
-            deferredForTurn.push({
-              callId: call.meta.callId,
-              functionName: call.meta.functionName,
-              ok: false,
-              rawResult: errorMsg,
-              durationMs,
-            });
-          }
-        }
-        return {
-          callId: call.meta.callId,
-          functionName: call.meta.functionName,
-          ok: false,
-          output: `ERROR: ${errorMsg}`,
-        };
+        showOnCard(false, errorMsg);
+        return { callId, functionName, ok: false, output: `ERROR: ${errorMsg}` };
       }
     });
 
@@ -784,7 +787,7 @@ export class ToolTurnOrchestrator {
       item.status === 'rejected' ? formatToolError(item.reason) : item.value.ok ? null : item.value.output;
     const allUnreachable = settled.every(item => {
       const text = failureText(item);
-      return text !== null && CONNECTION_ERROR_RE.test(text);
+      return text !== null && didNotReachServer(text);
     });
     if (allUnreachable) {
       logger.warn(`MCP server unreachable — ${total} tool call(s) for turn ${turnId} did not run`);
@@ -794,7 +797,7 @@ export class ToolTurnOrchestrator {
       return;
     }
     this.serverWaitSince.delete(turnId);
-    if (!allUnreachable) health.report('mcp-connection', 'ok', 'Last tool batch reached the MCP server');
+    health.report('mcp-connection', 'ok', 'Last tool batch reached the MCP server');
 
     const orderedResults: SettledToolCall[] = settled.map((item, idx) => {
       if (item.status === 'fulfilled') {

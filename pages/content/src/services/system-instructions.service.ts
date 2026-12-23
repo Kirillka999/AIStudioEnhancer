@@ -268,8 +268,11 @@ export class SystemInstructionsService {
   }
 
   private async performDomSync(effectiveInstructions: string): Promise<boolean> {
-    // Preserve user focus (e.g. if user is typing in our isolated composer)
+    // The hidden dialog takes the focus when it opens: give it back at once, the user may be typing.
     const prevActive = document.activeElement as HTMLElement | null;
+    const keepFocus = (e: FocusEvent) => {
+      if ((e.target as Element).closest?.(AISTUDIO.dialog.sel)) prevActive?.focus({ preventScroll: true });
+    };
 
     const alreadyOpenTa = getSystemInstructionsTextarea();
     let openedDialog = false;
@@ -308,6 +311,7 @@ export class SystemInstructionsService {
         this.ensureHideStyleInjected();
         document.documentElement.classList.add(HIDE_OVERLAY_CLASS);
 
+        document.addEventListener('focusin', keepFocus, true);
         cardBtn.click();
         openedDialog = true;
         sysTa = await this.waitForElement(getSystemInstructionsTextarea, 1500);
@@ -375,13 +379,7 @@ export class SystemInstructionsService {
       return false;
     } finally {
       document.documentElement.classList.remove(HIDE_OVERLAY_CLASS);
-      if (prevActive && document.contains(prevActive) && document.activeElement !== prevActive) {
-        try {
-          prevActive.focus({ preventScroll: true });
-        } catch {
-          /* ignore focus restore failure */
-        }
-      }
+      document.removeEventListener('focusin', keepFocus, true);
     }
   }
 }

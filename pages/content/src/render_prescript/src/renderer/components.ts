@@ -1,23 +1,6 @@
-import { CONFIG } from '../core/config';
-import { extractCleanContent } from '../parser/jsonFunctionParser';
-import { createLogger } from '@extension/shared/lib/logger';
-
-// Add type declarations for the global adapter and mcpClient access
-
-const logger = createLogger('AdapterAccess');
-
-declare global {
-  interface Window {
-    mcpClient?: any;
-  }
-}
 const MAX_RESULT_DISPLAY_CHARS = 20000; // ponytail: hard display cap; raw text stays intact for insert/copy
 
 const formatDuration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`);
-const PARAM_REGEX = /<parameter\s+name="([^"]+)"\s*(?:type="([^"]+)")?\s*>(.*?)<\/parameter>/gs;
-const CDATA_REGEX = /<!\[CDATA\[([\s\S]*?)\]\]>/;
-const NUMBER_REGEX = /^-?\d+(\.\d+)?$/;
-const BOOLEAN_REGEX = /^(true|false)$/i;
 
 // SVG icons as constants for reuse
 const ICONS = {
@@ -94,39 +77,9 @@ const createOptimizedElement = (
 
   return element;
 };
-/**
- * Add the raw XML toggle button and pre element to a function block
- * Performance optimized version using ElementPool and batch DOM operations
- *
- * @param blockDiv Function block div container
- * @param rawContent Raw XML content to display when toggled
- */
-export const addRawXmlToggle = (blockDiv: HTMLDivElement, rawContent: string): void => {
-  // Check for existing toggle to avoid duplicates
-  if (blockDiv.querySelector('.raw-toggle')) {
-    return;
-  }
-
-  // Get the original pre element that contains the function call
-  const blockId = blockDiv.getAttribute('data-block-id');
-
-  if (blockId) {
-    // Try to find the original element with the complete XML
-    const originalPre = document.querySelector(`div[data-block-id="${blockId}"]`);
-    if (originalPre) {
-      // Extract clean JSON content for display (removes localized UI labels)
-      rawContent = extractCleanContent(originalPre.textContent?.trim() || rawContent);
-    }
-  } else {
-    // Clean the provided rawContent as well
-    rawContent = extractCleanContent(rawContent);
-  }
-
-  // Use DocumentFragment for efficient DOM construction
-  const fragment = document.createDocumentFragment();
-
-  // Create container for raw XML content using optimized element creation
-  const rawXmlContainer = createOptimizedElement('div', {
+/** Add a "View raw" button that shows the text of the call. */
+export const addRawToggle = (container: HTMLElement, rawContent: string): void => {
+  const rawPanel = createOptimizedElement('div', {
     className: 'function-results-panel xml-results-panel',
     styles: {
       display: 'none',
@@ -135,8 +88,7 @@ export const addRawXmlToggle = (blockDiv: HTMLDivElement, rawContent: string): v
     },
   });
 
-  // Create the pre element for displaying raw XML with batch style assignment
-  const rawXmlPre = createOptimizedElement('pre', {
+  const rawPre = createOptimizedElement('pre', {
     textContent: rawContent,
     styles: {
       whiteSpace: 'pre-wrap',
@@ -147,8 +99,8 @@ export const addRawXmlToggle = (blockDiv: HTMLDivElement, rawContent: string): v
       lineHeight: '1.5',
     },
   });
+  rawPanel.appendChild(rawPre);
 
-  // Create toggle button with optimized element creation
   const toggleBtn = createOptimizedElement('button', {
     className: 'raw-toggle',
     innerHTML: `${ICONS.CODE}<span>View raw</span>`,
@@ -160,115 +112,14 @@ export const addRawXmlToggle = (blockDiv: HTMLDivElement, rawContent: string): v
     },
   });
 
-  // Cache references for performance
-  const textSpan = toggleBtn.querySelector('span')!;
-  let isVisible = false;
-
-  // Optimized toggle handler with requestAnimationFrame for smooth transitions
+  const label = toggleBtn.querySelector('span')!;
   toggleBtn.onclick = () => {
-    isVisible = !isVisible;
-
-    // Use requestAnimationFrame for smooth visual updates
-    requestAnimationFrame(() => {
-      rawXmlContainer.style.display = isVisible ? 'block' : 'none';
-      textSpan.textContent = isVisible ? 'Hide raw' : 'View raw';
-    });
+    const show = rawPanel.style.display === 'none';
+    rawPanel.style.display = show ? 'block' : 'none';
+    label.textContent = show ? 'Hide raw' : 'View raw';
   };
 
-  // Batch DOM operations using fragment
-  rawXmlContainer.appendChild(rawXmlPre);
-  fragment.appendChild(toggleBtn);
-
-  // Efficiently determine parent and append
-  const targetParent = blockDiv.classList.contains('function-buttons')
-    ? blockDiv.closest('.function-block') || blockDiv
-    : blockDiv;
-
-  // Single batch DOM update
-  blockDiv.appendChild(fragment);
-  targetParent.appendChild(rawXmlContainer);
-};
-
-/**
- * Optimized function parameter extraction with pre-compiled regex patterns
- * Performance improvements: use pre-compiled regexes, reduce string operations
- *
- * @param rawContent Raw XML content
- * @returns Object with parameter names and values
- */
-export const extractFunctionParameters = (rawContent: string): Record<string, any> => {
-  const parameters: Record<string, any> = {};
-
-  // Use pre-compiled regex for better performance
-  let match;
-  while ((match = PARAM_REGEX.exec(rawContent)) !== null) {
-    const name = match[1];
-    const type = match[2] || 'string';
-    let value: any = match[3].trim();
-
-    // Check for CDATA using pre-compiled regex
-    const cdataMatch = CDATA_REGEX.exec(value);
-    if (cdataMatch) {
-      try {
-        value = cdataMatch[1].trim();
-        if (CONFIG.debug) logger.debug(`Extracted CDATA content for parameter ${name}`);
-      } catch (e) {
-        logger.error(`Failed to extract CDATA content for parameter ${name}:`, e);
-        // value already set to original
-      }
-    }
-
-    // Optimized type parsing with pre-compiled regexes
-    switch (type) {
-      case 'json':
-        try {
-          value = JSON.parse(value);
-        } catch (e) {
-          logger.warn(`Failed to parse JSON for parameter '${name}'.`, e);
-        }
-        break;
-
-      case 'number':
-        const num = parseFloat(value);
-        if (!isNaN(num)) value = num;
-        break;
-
-      case 'boolean':
-        value = value.toLowerCase() === 'true';
-        break;
-
-      default:
-        // Auto-detect numeric, boolean, and JSON-like values
-        if (NUMBER_REGEX.test(value)) {
-          value = parseFloat(value);
-        } else if (BOOLEAN_REGEX.test(value)) {
-          value = value.toLowerCase() === 'true';
-        } else {
-          // Try to parse as JSON if it looks like JSON (starts with { or [)
-          const trimmedValue = value.trim();
-          if (
-            (trimmedValue.startsWith('{') && trimmedValue.endsWith('}')) ||
-            (trimmedValue.startsWith('[') && trimmedValue.endsWith(']'))
-          ) {
-            try {
-              value = JSON.parse(trimmedValue);
-              if (CONFIG.debug) logger.debug(`Auto-parsed JSON for parameter ${name}:`, value);
-            } catch (e) {
-              // If JSON parsing fails, keep as string
-              if (CONFIG.debug) logger.debug(`Failed to auto-parse JSON for parameter ${name}, keeping as string`);
-            }
-          }
-        }
-    }
-
-    parameters[name] = value;
-  }
-
-  // Reset regex lastIndex for reuse (important for global regexes)
-  PARAM_REGEX.lastIndex = 0;
-  CDATA_REGEX.lastIndex = 0;
-
-  return parameters;
+  container.append(toggleBtn, rawPanel);
 };
 
 /**

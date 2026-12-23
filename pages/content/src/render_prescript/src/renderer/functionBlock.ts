@@ -1,9 +1,8 @@
 import { CONFIG } from '../core/config';
-import { containsFunctionCalls, extractLanguageTag } from '../parser/index';
-import { addRawXmlToggle, ensureCardStatusBadge, extractFunctionParameters } from './components';
+import { addRawToggle, ensureCardStatusBadge } from './components';
 import { applyThemeClass } from '../utils/themeDetector';
 import {
-  extractJSONFunctionInfo,
+  detectFunctionCalls,
   extractJSONParameters,
   splitJSONFunctionSegments,
   analyzeJSONSegment,
@@ -14,7 +13,7 @@ import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('FunctionBlockRenderer');
 
-const getBlockText = (block: HTMLElement): string => (block.textContent || '').trim();
+const getBlockText = (block: HTMLElement): string => ((block.querySelector('code') ?? block).textContent || '').trim();
 
 export interface RenderedFunctionCallMeta {
   functionName: string;
@@ -39,34 +38,11 @@ declare global {
 const STREAMING_DEBOUNCE_MS = 16;
 const CACHE_TTL = 1000;
 
-// Performance optimizations: Pre-compiled regex patterns
-const REGEX_CACHE = {
-  paramStartRegex: /<parameter\s+name="([^"]+)"[^>]*>/gs,
-  invokeMatch: /<invoke name="([^"]+)"(?:\s+call_id="([^"]+)")?>/i,
-  cdataMatch: /<!\[CDATA\[(.*?)(?:\]\]>)?$/s,
-  endParameterTag: '</parameter>',
-} as const;
-
-// Type definitions
-interface ParsedContent {
-  functionName: string;
-  callId: string;
-  parameters: Record<string, string>;
-}
-
 interface CachedElements {
   functionNameElement?: HTMLDivElement;
   paramsContainer?: HTMLDivElement;
   buttonContainer?: HTMLDivElement;
   lastCacheTime: number;
-}
-
-interface ContentCache {
-  content: string;
-  functionName: string;
-  callId: string;
-  parameters: Record<string, string>;
-  lastHash: string;
 }
 
 interface ScrollHandler {
@@ -76,7 +52,6 @@ interface ScrollHandler {
 }
 
 // Performance caches
-const contentParsingCache = new WeakMap<HTMLElement, ContentCache>();
 const elementQueryCache = new WeakMap<HTMLElement, CachedElements>();
 const streamingDebouncers = new Map<string, number>();
 const activeTimeouts = new Map<string, number>();
@@ -166,16 +141,6 @@ const DOMUtils = {
 
 // Cache management utilities
 const CacheUtils = {
-  generateContentHash: (content: string): string => {
-    let hash = 0;
-    for (let i = 0; i < content.length; i++) {
-      const char = content.charCodeAt(i);
-      hash = (hash << 5) - hash + char;
-      hash = hash & hash; // Convert to 32-bit integer
-    }
-    return hash.toString(36);
-  },
-
   getCachedElements: (
     blockDiv: HTMLElement,
   ): {
@@ -197,55 +162,6 @@ const CacheUtils = {
     }
 
     return cache;
-  },
-
-  parseContentEfficiently: (block: HTMLElement, rawContent: string): ParsedContent => {
-    const contentHash = CacheUtils.generateContentHash(rawContent);
-    let cached = contentParsingCache.get(block);
-
-    if (cached && cached.lastHash === contentHash) {
-      return {
-        functionName: cached.functionName,
-        callId: cached.callId,
-        parameters: cached.parameters,
-      };
-    }
-
-    const invokeMatch = REGEX_CACHE.invokeMatch.exec(rawContent);
-    const functionName = invokeMatch ? invokeMatch[1] : 'function';
-    const callId =
-      invokeMatch && invokeMatch[2]
-        ? invokeMatch[2]
-        : `block-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-    const parameters: Record<string, string> = {};
-    REGEX_CACHE.paramStartRegex.lastIndex = 0;
-
-    let match;
-    while ((match = REGEX_CACHE.paramStartRegex.exec(rawContent)) !== null) {
-      const paramName = match[1];
-      const startIndex = match.index + match[0].length;
-      const endTagIndex = rawContent.indexOf(REGEX_CACHE.endParameterTag, startIndex);
-
-      let extractedValue =
-        endTagIndex !== -1 ? rawContent.substring(startIndex, endTagIndex) : rawContent.substring(startIndex);
-
-      const cdataMatch = REGEX_CACHE.cdataMatch.exec(extractedValue);
-      extractedValue = cdataMatch ? cdataMatch[1] : extractedValue.trim();
-
-      parameters[paramName] = extractedValue;
-    }
-
-    cached = {
-      content: rawContent,
-      functionName,
-      callId,
-      parameters,
-      lastHash: contentHash,
-    };
-    contentParsingCache.set(block, cached);
-
-    return { functionName, callId, parameters };
   },
 };
 
@@ -900,11 +816,8 @@ const ParamElementUtils = {
 };
 
 /**
- * Render ONE function-call card for a jsonl segment. Used only for multi-call
- * blocks (a message with >1 function-call group). It mirrors the single-card
- * JSON path of renderFunctionCall but is keyed on a per-card `cardId` and its own
- * segment string, so each call gets its own name/call_id/params, execute button
- * and auto-exec. Card 0 reuses the base blockId for rendering/execution continuity.
+ * Render the card of ONE call. A code block may hold several calls: each has its own `cardId` and segment of
+ * the text, and so its own name, call_id, parameters and status.
  */
 const renderCard = (
   block: HTMLPreElement,
@@ -1094,7 +1007,7 @@ const renderCard = (
 
   if (isComplete) {
     if (!blockDiv.querySelector('.raw-toggle')) {
-      addRawXmlToggle(expandableContent ?? buttonContainer!, rawContent);
+      addRawToggle(expandableContent!, rawContent);
     }
 
     if (!completeParameters) completeParameters = extractJSONParameters(rawContent);
@@ -1127,349 +1040,34 @@ export const setCardInterrupted = (card: HTMLElement): void => {
 };
 
 /**
- * Main function to render a function call block
+ * Render the cards of a code block that holds tool calls. Returns false if it holds none.
  */
 export const renderFunctionCall = (block: HTMLPreElement): boolean => {
-  // With the default ['pre', 'code'] targets a <code> inside a <pre> is a second target for the same
-  // call; rendering both stacks duplicate cards (and the outer pre then re-parses the inner card's text).
+  // A target inside another target (or inside a card) would show the same call twice.
   if (block.parentElement?.closest(CONFIG.targetSelectors.join(', '))) return false;
+  if (block.closest('.function-block')) return false;
 
   injectStreamingStyles();
 
-  const functionInfo = containsFunctionCalls(block);
-
-  if (CONFIG.debug) {
-    logger.debug('[Render] containsFunctionCalls result:', {
-      hasFunctionCalls: functionInfo.hasFunctionCalls,
-      detectedBlockType: functionInfo.detectedBlockType,
-      isComplete: functionInfo.isComplete,
-      hasParameters: functionInfo.hasParameters,
-      invokeName: functionInfo.invokeName,
-    });
-  }
-
-  // Early exit checks
-  if (!functionInfo.hasFunctionCalls || block.closest('.function-block')) {
-    if (CONFIG.debug && !functionInfo.hasFunctionCalls) {
-      const textContent = block.textContent?.trim() || '';
-      if (textContent.length === 0) {
-        logger.debug('[Render] Skipping empty block - waiting for content');
-      } else if (textContent.length < 10) {
-        logger.debug('[Render] Skipping very short content - waiting for more data');
-      } else {
-        logger.debug('[Render] Early exit - no function calls detected');
-      }
-    }
-    return false;
-  }
-
-  const textContent = block.textContent?.trim() || '';
-  if (textContent.length < 10) {
-    if (CONFIG.debug) {
-      logger.debug('[Render] Skipping block with insufficient content (length:', textContent.length, ')');
-    }
-    return false;
-  }
+  const text = getBlockText(block);
+  const { hasFunctionCalls, isComplete } = detectFunctionCalls(text);
+  if (!hasFunctionCalls) return false;
 
   const blockId =
     block.getAttribute('data-block-id') || `block-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
-  // One jsonl block may carry several calls, each with its own card (blockId, blockId-s1, blockId-s2, ...).
-  const segments = functionInfo.detectedBlockType === 'json' ? splitJSONFunctionSegments(getBlockText(block)) : [];
+  // The cards of one block are blockId, blockId-s1, blockId-s2, ...
+  const segments = splitJSONFunctionSegments(text);
+  if (segments.length === 0) segments.push(text); // the first line is still being typed out
   const cardIdOf = (index: number) => (index === 0 ? blockId : `${blockId}-s${index}`);
 
   // Nothing left to do once the block and the card of its last call are complete.
-  const lastCard = document.querySelector(
-    `.function-block[data-block-id="${cardIdOf(Math.max(0, segments.length - 1))}"]`,
-  );
-  if (functionInfo.isComplete && lastCard?.classList.contains('function-complete')) return false;
+  const lastCard = document.querySelector(`.function-block[data-block-id="${cardIdOf(segments.length - 1)}"]`);
+  if (isComplete && lastCard?.classList.contains('function-complete')) return false;
 
-  // The single-card path below handles XML and single-call JSON.
-  if (segments.length > 1) {
-    processedElements.add(block);
-    block.setAttribute('data-block-id', blockId);
-    segments.forEach((seg, i) => renderCard(block, cardIdOf(i), seg, analyzeJSONSegment(seg)));
-    return true;
-  }
-
-  let existingDiv = renderedFunctionBlocks.get(blockId);
-  let isNewRender = false;
-  let previousCompletionStatus: boolean | null = null;
-
-  // Handle existing div lookup and caching
-  if (processedElements.has(block)) {
-    if (!existingDiv) {
-      existingDiv = document.querySelector<HTMLDivElement>(`.function-block[data-block-id="${blockId}"]`) || undefined;
-      if (existingDiv) {
-        renderedFunctionBlocks.set(blockId, existingDiv);
-      } else {
-        processedElements.delete(block);
-      }
-    }
-  }
-
-  if (!existingDiv) {
-    isNewRender = true;
-    if (!processedElements.has(block)) {
-      processedElements.add(block);
-      block.setAttribute('data-block-id', blockId);
-    }
-  } else {
-    // Check if block was previously complete (has function-complete class)
-    // Once complete, it should stay complete to prevent flickering
-    previousCompletionStatus = existingDiv.classList.contains('function-complete');
-  }
-
-  const rawContent = getBlockText(block);
-  const { tag, content } = extractLanguageTag(rawContent);
-
-  // Determine if JSON or XML format
-  const isJSONFormat = functionInfo.detectedBlockType === 'json';
-  let functionName: string;
-  let callId: string;
-  let partialParameters: Record<string, string>;
-  let description: string | null = null;
-
-  if (isJSONFormat) {
-    const jsonInfo = extractJSONFunctionInfo(rawContent);
-    functionName = jsonInfo.functionName || 'function';
-    callId = jsonInfo.callId || `block-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-    description = jsonInfo.description;
-    partialParameters = extractJSONParameters(rawContent);
-  } else {
-    const parsed = CacheUtils.parseContentEfficiently(block, rawContent);
-    functionName = parsed.functionName;
-    callId = parsed.callId;
-    partialParameters = parsed.parameters;
-  }
-
-  const blockDiv = existingDiv || DOMUtils.createElement<HTMLDivElement>('div');
-
-  // Setup new render
-  if (isNewRender) {
-    blockDiv.className = 'function-block';
-    blockDiv.setAttribute('data-block-id', blockId);
-    applyThemeClass(blockDiv);
-    renderedFunctionBlocks.set(blockId, blockDiv);
-
-    // Ensure blocks start collapsed by default
-    blockDiv.classList.remove('expanded', 'auto-expanded');
-  }
-
-  // Handle state transitions
-  if (!isNewRender) {
-    const justCompleted = previousCompletionStatus === false && functionInfo.isComplete;
-    // Prevent flickering: once a block is complete, don't allow it to become incomplete
-    // This prevents re-rendering loops caused by temporary parsing issues
-    const justBecameIncomplete = previousCompletionStatus === true && !functionInfo.isComplete;
-
-    if (justCompleted) {
-      blockDiv.classList.remove('function-loading');
-      blockDiv.classList.add('function-complete');
-      blockDiv.querySelector('.spinner')?.remove();
-      clearInterrupted(blockDiv);
-    } else if (justBecameIncomplete && !blockDiv.classList.contains('function-complete')) {
-      // Only transition to incomplete if the block wasn't already marked as complete
-      // This prevents flickering from temporary state changes
-      blockDiv.classList.remove('function-complete');
-      blockDiv.classList.add('function-loading');
-    }
-  } else {
-    if (!functionInfo.isComplete) {
-      blockDiv.classList.add('function-loading');
-    }
-
-    if (tag || functionInfo.languageTag) {
-      const langTag = DOMUtils.createElement<HTMLDivElement>('div', 'language-tag');
-      langTag.textContent = tag || functionInfo.languageTag;
-      blockDiv.appendChild(langTag);
-    }
-  }
-
-  const cachedElements = CacheUtils.getCachedElements(blockDiv);
-
-  // Handle function name creation or update
-  let functionNameElement = cachedElements.functionNameElement;
-  if (!functionNameElement) {
-    functionNameElement = BlockElementUtils.createFunctionNameSection(functionName, callId, functionInfo.isComplete);
-    blockDiv.appendChild(functionNameElement);
-
-    cachedElements.functionNameElement = functionNameElement;
-    elementQueryCache.set(blockDiv, { ...cachedElements, lastCacheTime: Date.now() });
-  } else {
-    const nameText = functionNameElement.querySelector<HTMLSpanElement>('.function-name-text');
-    if (nameText) DOMUtils.updateTextIfChanged(nameText, functionName);
-
-    const callIdElement = functionNameElement.querySelector<HTMLSpanElement>('.call-id');
-    if (callId) {
-      if (callIdElement) {
-        DOMUtils.updateTextIfChanged(callIdElement, callId);
-      } else {
-        const newCallId = DOMUtils.createElement<HTMLSpanElement>('span', 'call-id');
-        newCallId.textContent = callId;
-        functionNameElement.appendChild(newCallId);
-      }
-    }
-  }
-
-  // Setup expand/collapse functionality
-  let expandButton = functionNameElement?.querySelector('.expand-button') as HTMLButtonElement | null;
-  let expandableContent = blockDiv.querySelector('.expandable-content') as HTMLDivElement | null;
-
-  if (!expandButton && functionNameElement) {
-    expandButton = BlockElementUtils.createExpandButton();
-    const rightSection = functionNameElement.querySelector('.function-name-right');
-    if (rightSection) {
-      rightSection.appendChild(expandButton);
-    } else {
-      functionNameElement.appendChild(expandButton);
-    }
-  }
-
-  if (!expandableContent) {
-    expandableContent = BlockElementUtils.createExpandableContent();
-    blockDiv.appendChild(expandableContent);
-
-    // Ensure content starts hidden for new blocks
-    if (isNewRender) {
-      DOMUtils.applyStyles(expandableContent, {
-        display: 'none',
-        maxHeight: '0px',
-        opacity: '0',
-        paddingTop: '0',
-        paddingBottom: '0',
-      });
-    }
-  }
-
-  if (expandButton && expandableContent) {
-    BlockElementUtils.setupExpandCollapse(blockDiv, expandButton, expandableContent);
-  }
-
-  // Add description section if present (JSON format)
-  // Insert it inside the function-name-left section, below the function name
-  if (description && functionNameElement) {
-    const leftSection = functionNameElement.querySelector('.function-name-left') as HTMLDivElement;
-    if (leftSection && !leftSection.querySelector('.function-description')) {
-      // Change flex direction to column to stack elements vertically
-      DOMUtils.applyStyles(leftSection, {
-        flexDirection: 'column',
-        alignItems: 'flex-start',
-      });
-
-      const descriptionElement = DOMUtils.createElement<HTMLDivElement>('div', 'function-description');
-      descriptionElement.textContent = description;
-      DOMUtils.applyStyles(descriptionElement, {
-        fontSize: '12px',
-        color: 'inherit',
-        marginTop: '4px',
-        fontStyle: 'bold',
-        lineHeight: '1.4',
-        display: 'block',
-        opacity: '0.8',
-      });
-
-      // Append description to the left section (below function name)
-      leftSection.appendChild(descriptionElement);
-    }
-  }
-
-  // Create parameter container
-  let paramsContainer = cachedElements.paramsContainer;
-  if (!paramsContainer) {
-    paramsContainer = DOMUtils.createElement<HTMLDivElement>('div', 'function-params');
-    DOMUtils.applyStyles(paramsContainer, STREAMING_STYLES.paramsContainer);
-    expandableContent!.appendChild(paramsContainer);
-
-    cachedElements.paramsContainer = paramsContainer;
-    elementQueryCache.set(blockDiv, { ...cachedElements, lastCacheTime: Date.now() });
-  }
-
-  // Process parameters
-  Object.entries(partialParameters).forEach(([paramName, extractedValue]) => {
-    let isParamStreaming: boolean;
-
-    if (isJSONFormat) {
-      // For JSON: parameter is streaming if function_call_end hasn't arrived
-      isParamStreaming = !functionInfo.isComplete;
-    } else {
-      // For XML: check if parameter closing tag exists
-      isParamStreaming =
-        !rawContent.includes(`</parameter>`) ||
-        rawContent.indexOf('</parameter>', rawContent.indexOf(`<parameter name="${paramName}"`)) === -1;
-    }
-
-    const paramId = `${blockId}-${paramName}`;
-    PerformanceUtils.batchStreamingUpdate(paramId, () => {
-      createOrUpdateParamElement(paramsContainer!, paramName, extractedValue, blockId, isNewRender, isParamStreaming);
-    });
-  });
-
-  // Handle completion and auto-execution
-  let completeParameters: Record<string, any> | null = null;
-  if (functionInfo.isComplete) {
-    if (isJSONFormat) {
-      completeParameters = extractJSONParameters(rawContent);
-    } else {
-      completeParameters = extractFunctionParameters(rawContent);
-    }
-
-    // Auto-collapse if the block was auto-expanded and is now complete
-    if (blockDiv.classList.contains('auto-expanded')) {
-      AutoExpandUtils.scheduleAutoCollapse(blockDiv, 1500);
-    }
-  }
-
-  // Replace original element on new render
-  if (isNewRender) {
-    if (block.parentNode) {
-      block.parentNode.insertBefore(blockDiv, block);
-      blockDiv._mcpSource = block;
-      block.style.display = 'none';
-    } else {
-      if (CONFIG.debug) logger.warn('Function call block has no parent element, cannot insert rendered block');
-      return false;
-    }
-  }
-
-  // Create button container
-  let buttonContainer = cachedElements.buttonContainer;
-  if (!buttonContainer) {
-    buttonContainer = DOMUtils.createElement<HTMLDivElement>('div', 'function-buttons');
-    // Run sits in the header row; clicks there must not toggle the card open.
-    buttonContainer.onclick = e => e.stopPropagation();
-    const headerRight = blockDiv.querySelector('.function-name-right');
-    if (headerRight) headerRight.insertBefore(buttonContainer, headerRight.querySelector('.expand-button'));
-    else blockDiv.appendChild(buttonContainer);
-
-    cachedElements.buttonContainer = buttonContainer;
-    elementQueryCache.set(blockDiv, { ...cachedElements, lastCacheTime: Date.now() });
-  }
-
-  // Attach structured call metadata and read-only status badge (no Run button; executed by ToolTurnOrchestrator)
-  if (functionInfo.isComplete) {
-    if (!blockDiv.querySelector('.raw-toggle')) {
-      addRawXmlToggle(expandableContent ?? buttonContainer!, rawContent);
-    }
-
-    if (!completeParameters) {
-      if (isJSONFormat) {
-        completeParameters = extractJSONParameters(rawContent);
-      } else {
-        completeParameters = extractFunctionParameters(rawContent);
-      }
-    }
-    blockDiv.dataset.mcpFunctionName = functionName;
-    blockDiv.dataset.mcpCallId = callId;
-    blockDiv._mcpCallMeta = {
-      functionName,
-      callId,
-      params: completeParameters || {},
-      rawContent,
-    };
-    ensureCardStatusBadge(buttonContainer!);
-  }
-
+  processedElements.add(block);
+  block.setAttribute('data-block-id', blockId);
+  segments.forEach((segment, i) => renderCard(block, cardIdOf(i), segment, analyzeJSONSegment(segment)));
   return true;
 };
 

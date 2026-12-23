@@ -3,10 +3,9 @@
  */
 import './tailwind-input.css';
 import { createLogger, initializeLogger } from '@extension/shared/lib/logger';
-import { contextBridge } from './core/context-bridge';
 import { initDevDebugInspector } from './dev/debug-inspector';
 import { initialize as initializeRenderer } from './render_prescript/src/index';
-import { cleanupAllServices, initializeAllServices } from './services';
+import { initializeAllServices } from './services';
 
 const logger = createLogger('content_script');
 
@@ -25,8 +24,3 @@ try {
 }
 
 initializeAllServices().catch(error => logger.error('Could not start the services:', error));
-
-window.addEventListener('beforeunload', () => {
-  void cleanupAllServices();
-  contextBridge.cleanup();
-});

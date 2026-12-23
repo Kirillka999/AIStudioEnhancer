@@ -22,6 +22,9 @@ Object.assign(globalThis, {
 
 const { processFunctionCalls } = await import('./render_prescript/src/observer/mutationObserver');
 const { renderedFunctionBlocks, setCardInterrupted } = await import('./render_prescript/src/renderer/index');
+const { extractJSONParameters, findUnreadableParameter } = await import(
+  './render_prescript/src/parser/jsonFunctionParser'
+);
 const { startThemeMonitoring } = await import('./render_prescript/src/utils/themeDetector');
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -71,6 +74,27 @@ test('an interrupted card says so, and recovers if its call completes after all'
   assert.ok(card.classList.contains('function-complete'));
   assert.equal(card.classList.contains('function-stalled'), false);
   assert.equal(card.querySelector('.stalled-indicator'), null);
+});
+
+test('ordinary code gets no card', () => {
+  for (const code of [
+    'messages = [\n  {"type": "text", "text": "hi"},\n]',
+    '{"type": "function", "name": "x"}',
+    '<function_calls>\n<invoke name="x"></invoke>\n</function_calls>',
+  ]) {
+    addBlock(code);
+    assert.equal(cards().length, 0, code);
+  }
+});
+
+test('a value broken by an unescaped quote is reported instead of being cut short', () => {
+  const callWith = (value: string) =>
+    `${start(1)}{"type": "parameter", "key": "command", "value": "${value}"}\n{"type": "function_call_end", "call_id": 1}`;
+  assert.equal(findUnreadableParameter(callWith('echo "hi" && make')), 'command');
+  assert.equal(findUnreadableParameter(callWith('echo \\"hi\\" && make')), null);
+  // JSON.parse rejects \\d, but the value is whole.
+  assert.equal(findUnreadableParameter(callWith('grep \\d+')), null);
+  assert.ok('command' in extractJSONParameters(callWith('grep \\d+')));
 });
 
 test('blocks removed from the page are forgotten', () => {
