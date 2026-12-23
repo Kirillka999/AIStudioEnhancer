@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { devtools } from 'zustand/middleware';
 import { getKnownTools, getToolEnablementState, saveKnownTools, saveToolEnablementState } from '../utils/storage';
 import { resolveEnablement } from './toolEnablement';
 import type { Tool } from '../types/stores';
@@ -20,89 +19,41 @@ interface ToolState {
   loadToolEnablementState: () => Promise<void>;
 }
 
-export const useToolStore = create<ToolState>()(
-  devtools(
-    (set, get) => ({
-      availableTools: [],
-      enabledTools: new Set(),
+export const useToolStore = create<ToolState>()((set, get) => {
+  const setEnabledTools = (names: Iterable<string>) => {
+    const enabledTools = new Set(names);
+    set({ enabledTools });
+    void saveToolEnablementState(enabledTools);
+  };
 
-      setAvailableTools: (tools: Tool[]) => {
-        set({ availableTools: tools });
-        logger.debug('[ToolStore] Available tools updated:', tools);
+  return {
+    availableTools: [],
+    enabledTools: new Set(),
 
-        // Load tool enablement state from storage
-        get().loadToolEnablementState();
-      },
+    setAvailableTools: tools => {
+      set({ availableTools: tools });
+      logger.debug('Available tools updated:', tools);
+      void get().loadToolEnablementState();
+    },
 
-      enableTool: (toolName: string) => {
-        set(state => {
-          const newEnabledTools = new Set([...state.enabledTools, toolName]);
-          // Save to storage asynchronously
-          saveToolEnablementState(newEnabledTools).catch(error =>
-            logger.error('[ToolStore] Failed to save tool enablement state:', error),
-          );
-          return { enabledTools: newEnabledTools };
-        });
-        logger.debug(`Tool enabled: ${toolName}`);
-      },
+    enableTool: toolName => setEnabledTools([...get().enabledTools, toolName]),
+    disableTool: toolName => setEnabledTools([...get().enabledTools].filter(name => name !== toolName)),
+    enableAllTools: () => setEnabledTools(get().availableTools.map(tool => tool.name)),
+    disableAllTools: () => setEnabledTools([]),
+    isToolEnabled: toolName => get().enabledTools.has(toolName),
 
-      disableTool: (toolName: string) => {
-        set(state => {
-          const newEnabledTools = new Set(state.enabledTools);
-          newEnabledTools.delete(toolName);
-          // Save to storage asynchronously
-          saveToolEnablementState(newEnabledTools).catch(error =>
-            logger.error('[ToolStore] Failed to save tool enablement state:', error),
-          );
-          return { enabledTools: newEnabledTools };
-        });
-        logger.debug(`Tool disabled: ${toolName}`);
-      },
-
-      enableAllTools: () => {
-        set(state => {
-          const newEnabledTools = new Set(state.availableTools.map(tool => tool.name));
-          // Save to storage asynchronously
-          saveToolEnablementState(newEnabledTools).catch(error =>
-            logger.error('[ToolStore] Failed to save tool enablement state:', error),
-          );
-          return { enabledTools: newEnabledTools };
-        });
-        logger.debug('[ToolStore] All tools enabled');
-      },
-
-      disableAllTools: () => {
-        const newEnabledTools = new Set<string>();
-        set({ enabledTools: newEnabledTools });
-        // Save to storage asynchronously
-        saveToolEnablementState(newEnabledTools).catch(error =>
-          logger.error('[ToolStore] Failed to save tool enablement state:', error),
-        );
-        logger.debug('[ToolStore] All tools disabled');
-      },
-
-      isToolEnabled: (toolName: string): boolean => {
-        return get().enabledTools.has(toolName);
-      },
-
-      loadToolEnablementState: async () => {
-        try {
-          const [stored, known] = await Promise.all([getToolEnablementState(), getKnownTools()]);
-          const current = get().availableTools.map(tool => tool.name);
-          if (!current.length) {
-            set({ enabledTools: stored });
-            return;
-          }
-          const { enabled, known: nextKnown } = resolveEnablement(stored, known, current);
-          set({ enabledTools: enabled });
-          if (enabled.size !== stored.size) await saveToolEnablementState(enabled);
-          if (!known || nextKnown.size !== known.size) await saveKnownTools(nextKnown);
-          logger.debug(`Tool enablement state loaded: ${enabled.size} names enabled`);
-        } catch (error) {
-          logger.error('[ToolStore] Failed to load tool enablement state:', error);
-        }
-      },
-    }),
-    { name: 'ToolStore', store: 'tool' },
-  ),
-);
+    loadToolEnablementState: async () => {
+      const [stored, known] = await Promise.all([getToolEnablementState(), getKnownTools()]);
+      const current = get().availableTools.map(tool => tool.name);
+      if (!current.length) {
+        set({ enabledTools: stored });
+        return;
+      }
+      const { enabled, known: nextKnown } = resolveEnablement(stored, known, current);
+      set({ enabledTools: enabled });
+      if (enabled.size !== stored.size) await saveToolEnablementState(enabled);
+      if (!known || nextKnown.size !== known.size) await saveKnownTools(nextKnown);
+      logger.debug(`Tool enablement state loaded: ${enabled.size} names enabled`);
+    },
+  };
+});

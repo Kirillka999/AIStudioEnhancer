@@ -1,11 +1,6 @@
-import { CONFIG } from '../core/config';
-import { createLogger } from '@extension/shared/lib/logger';
-
 /**
  * JSON function call line types
  */
-
-const logger = createLogger('parseJSONLine');
 
 interface JSONFunctionLine {
   type: 'function_call_start' | 'description' | 'parameter' | 'function_call_end';
@@ -24,22 +19,7 @@ const parseJSONLine = (line: string): JSONFunctionLine | null => {
     const trimmed = line.trim();
     if (!trimmed) return null;
 
-    // First try: strip language tags (fast path for clean content)
-    let cleaned = stripLanguageTags(trimmed);
-
-    // If cleaned content doesn't start with { or [, extract JSON directly
-    // This handles localized UI labels like "json复制代码{...}"
-    if (cleaned && !cleaned.startsWith('{') && !cleaned.startsWith('[')) {
-      // Find first { or [ and try to extract from there
-      const jsonStart = cleaned.search(/[\[{]/);
-      if (jsonStart > 0) {
-        cleaned = cleaned.substring(jsonStart);
-      }
-    }
-
-    if (!cleaned) return null;
-
-    const parsed = JSON.parse(cleaned);
+    const parsed = JSON.parse(trimmed);
 
     // Validate it's a function call line
     if (!parsed.type || typeof parsed.type !== 'string') {
@@ -50,38 +30,6 @@ const parseJSONLine = (line: string): JSONFunctionLine | null => {
   } catch (e) {
     return null;
   }
-};
-
-/**
- * Strip Language tags and prefixes from a line
- * Handles various formats:
- * - Language identifiers: json, jsonl, javascript, typescript, python, etc.
- * - Copy code buttons: "Copy code", "copy", etc.
- * - Combined formats: "jsonCopy code", "javascriptcopy", etc.
- * - Markdown code fence indicators: ```json, ```javascript, etc.
- * - Multiple spaces and case variations
- */
-export const stripLanguageTags = (line: string): string => {
-  const trimmed = line.trim();
-
-  // First, strip markdown code fence markers (```)
-  let cleaned = trimmed.replace(
-    /^```\s*(javascript|typescript|markdown|csharp|kotlin|python|jsonl|bash|rust|java|scala|swift|shell|json|text|perl|yaml|toml|html|ruby|cpp|php|lua|css|sql|yml|ini|xml|ts|js|py|sh|md|cs|go|rb|c|r)?\s*/i,
-    '',
-  );
-
-  // Then strip language tags with optional "copy" or "copy code" suffix
-  // Supports: json, jsonCopy, json Copy, json copy code, jsonCopycode, jsonlCopy code, etc.
-  // IMPORTANT: Order matters! Longer language names must come first (e.g., jsonl before json)
-  cleaned = cleaned.replace(
-    /^(javascript|typescript|markdown|csharp|kotlin|python|jsonl|bash|rust|java|scala|swift|shell|json|text|perl|yaml|toml|html|ruby|cpp|php|lua|css|sql|yml|ini|xml|ts|js|py|sh|md|cs|go|rb|c|r)(\s*copy(\s*code)?)?\s*/i,
-    '',
-  );
-
-  // Strip standalone "copy" or "copy code" buttons that might remain
-  cleaned = cleaned.replace(/^[cC]opy(\s+code)?\s*/i, '');
-
-  return cleaned;
 };
 
 /**
@@ -249,14 +197,7 @@ export const extractJSONFunctionInfo = (
     const parsed = parseJSONLine(line);
     if (!parsed) {
       // Try to extract from partial JSON line
-      let trimmed = line.trim();
-      // Strip language tags and copy-code prefixes before checking
-      // IMPORTANT: Order matters! Longer language names must come first (e.g., jsonl before json)
-      trimmed = trimmed.replace(
-        /^(javascript|typescript|markdown|csharp|kotlin|python|jsonl|bash|rust|java|scala|swift|shell|json|text|perl|yaml|toml|html|ruby|cpp|php|lua|css|sql|yml|ini|xml|ts|js|py|sh|md|cs|go|rb|c|r)(\s*copy(\s*code)?)?\s*/i,
-        '',
-      );
-
+      const trimmed = line.trim();
       if (trimmed.startsWith('{') && trimmed.includes('"type"') && trimmed.includes('function_call_start')) {
         // Try to extract name from partial JSON
         const nameMatch = trimmed.match(/"name"\s*:\s*"([^"]+)"/);
@@ -294,9 +235,6 @@ export const extractJSONParameters = (content: string): Record<string, any> => {
   const parameters: Record<string, any> = {};
 
   if (!content || typeof content !== 'string') {
-    if (CONFIG.debug) {
-      logger.debug('[JSON Parser] extractJSONParameters: Invalid content');
-    }
     return parameters;
   }
 
@@ -334,15 +272,7 @@ export const extractJSONParameters = (content: string): Record<string, any> => {
         .replace(/\\\\/g, '\\');
 
       parameters[key] = unescapedValue;
-
-      if (CONFIG.debug) {
-        logger.debug(`Extracted partial parameter via regex: ${key} (${unescapedValue.length} chars)`);
-      }
     }
-  }
-
-  if (CONFIG.debug && Object.keys(parameters).length > 0) {
-    logger.debug('[JSON Parser] extractJSONParameters result:', Object.keys(parameters));
   }
 
   return parameters;

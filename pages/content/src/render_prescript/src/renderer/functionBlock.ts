@@ -1,7 +1,6 @@
-import { CONFIG } from '../core/config';
 import { addRawToggle, ensureCardStatusBadge } from './components';
 import { applyThemeClass } from '../utils/themeDetector';
-import { getCodeBlockText } from '../../../aistudio/dom';
+import { AISTUDIO, getCodeBlockText } from '../../../aistudio/dom';
 import {
   detectFunctionCalls,
   extractJSONParameters,
@@ -18,35 +17,14 @@ export interface RenderedFunctionCallMeta {
 
 declare global {
   interface HTMLElement {
-    _userHasScrolled?: boolean;
-    _scrollInitialized?: boolean;
-    _scrollCleanup?: () => void;
-    _scrollHandlersInitialized?: boolean;
     _mcpSource?: HTMLElement; // card -> the element it renders (orphan check in mutationObserver)
     _mcpCallMeta?: RenderedFunctionCallMeta;
-    value?: string; // For compatibility with input elements
   }
 }
 
 // Constants
 const STREAMING_DEBOUNCE_MS = 16;
-const CACHE_TTL = 1000;
 
-interface CachedElements {
-  functionNameElement?: HTMLDivElement;
-  paramsContainer?: HTMLDivElement;
-  buttonContainer?: HTMLDivElement;
-  lastCacheTime: number;
-}
-
-interface ScrollHandler {
-  element: HTMLElement;
-  timeout?: number;
-  cleanup: () => void;
-}
-
-// Performance caches
-const elementQueryCache = new WeakMap<HTMLElement, CachedElements>();
 const streamingDebouncers = new Map<string, number>();
 const activeTimeouts = new Map<string, number>();
 
@@ -116,46 +94,12 @@ const DOMUtils = {
     return element;
   },
 
-  setContent: (element: HTMLElement, content: string, isHTML = false): void => {
-    if (isHTML) {
-      element.innerHTML = content;
-    } else {
-      element.textContent = content;
-    }
-  },
-
   updateTextIfChanged: (element: HTMLElement, newText: string): boolean => {
     if (element.textContent !== newText) {
       element.textContent = newText;
       return true;
     }
     return false;
-  },
-};
-
-// Cache management utilities
-const CacheUtils = {
-  getCachedElements: (
-    blockDiv: HTMLElement,
-  ): {
-    functionNameElement?: HTMLDivElement;
-    paramsContainer?: HTMLDivElement;
-    buttonContainer?: HTMLDivElement;
-  } => {
-    const now = Date.now();
-    let cache = elementQueryCache.get(blockDiv);
-
-    if (!cache || now - cache.lastCacheTime > CACHE_TTL) {
-      cache = {
-        functionNameElement: blockDiv.querySelector<HTMLDivElement>('.function-name') || undefined,
-        paramsContainer: blockDiv.querySelector<HTMLDivElement>('.function-params') || undefined,
-        buttonContainer: blockDiv.querySelector<HTMLDivElement>('.function-buttons') || undefined,
-        lastCacheTime: now,
-      };
-      elementQueryCache.set(blockDiv, cache);
-    }
-
-    return cache;
   },
 };
 
@@ -196,196 +140,18 @@ const PerformanceUtils = {
   },
 };
 
-// Scroll management utilities
-const ScrollUtils = {
-  createScrollHandler: (element: HTMLElement): ScrollHandler => {
-    let scrollTimeout: number | undefined;
-
-    const onScroll = () => {
-      (element as any)._userHasScrolled = true;
-
-      if (scrollTimeout) clearTimeout(scrollTimeout);
-      scrollTimeout = window.setTimeout(() => {
-        const isNearBottom = element.scrollTop >= element.scrollHeight - element.clientHeight - 50;
-        if (isNearBottom) {
-          (element as any)._userHasScrolled = false;
-        }
-      }, 3000);
-    };
-
-    const cleanup = () => {
-      element.removeEventListener('scroll', onScroll);
-      if (scrollTimeout) clearTimeout(scrollTimeout);
-      (element as any)._scrollInitialized = false;
-    };
-
-    element.addEventListener('scroll', onScroll, { passive: true });
-    (element as any)._scrollInitialized = true;
-    (element as any)._scrollCleanup = cleanup;
-
-    return { element, timeout: scrollTimeout, cleanup };
-  },
-
-  setupScrollTracking: (paramValueElement: HTMLElement): void => {
-    if (!(paramValueElement as any)._scrollHandlersInitialized) {
-      ScrollUtils.createScrollHandler(paramValueElement);
-
-      const preElement = paramValueElement.querySelector('pre');
-      if (preElement) {
-        ScrollUtils.createScrollHandler(preElement);
-      }
-
-      (paramValueElement as any)._scrollHandlersInitialized = true;
+/** Keep the end of a value that is being typed out in view. */
+const scrollToEnd = (paramValueElement: HTMLElement): void => {
+  requestAnimationFrame(() => {
+    for (const element of [paramValueElement, paramValueElement.querySelector('pre')]) {
+      if (!element) continue;
+      const target = element.scrollHeight - element.clientHeight;
+      const distance = target - element.scrollTop;
+      if (distance > 10) element.scrollTo({ top: target, behavior: 'smooth' });
+      else if (distance > 0) element.scrollTop = target;
     }
-  },
-
-  performOptimizedScroll: (paramValueElement: HTMLElement, forceScroll: boolean = false): void => {
-    requestAnimationFrame(() => {
-      // Auto-scroll the parameter value container
-      if (paramValueElement.scrollHeight > paramValueElement.clientHeight) {
-        const shouldAutoScroll = forceScroll || !(paramValueElement as any)._userHasScrolled;
-
-        if (shouldAutoScroll) {
-          const targetScroll = paramValueElement.scrollHeight - paramValueElement.clientHeight;
-          const currentScroll = paramValueElement.scrollTop;
-          const diff = targetScroll - currentScroll;
-
-          if (diff > 10) {
-            paramValueElement.scrollTo({
-              top: targetScroll,
-              behavior: 'smooth',
-            });
-          } else if (diff > 0) {
-            paramValueElement.scrollTop = targetScroll;
-          }
-        }
-      }
-
-      // Auto-scroll the inner pre element if it exists and has content
-      const preElement = paramValueElement.querySelector('pre');
-      if (preElement && preElement.scrollHeight > preElement.clientHeight) {
-        const shouldAutoScrollPre = forceScroll || !(preElement as any)._userHasScrolled;
-
-        if (shouldAutoScrollPre) {
-          const targetScroll = preElement.scrollHeight - preElement.clientHeight;
-          const currentScroll = preElement.scrollTop;
-          const diff = targetScroll - currentScroll;
-
-          if (diff > 10) {
-            preElement.scrollTo({
-              top: targetScroll,
-              behavior: 'smooth',
-            });
-          } else if (diff > 0) {
-            preElement.scrollTop = targetScroll;
-          }
-        }
-      }
-    });
-  },
-
-  // Enhanced scroll function specifically for streaming content
-  performStreamingScroll: (paramValueElement: HTMLElement): void => {
-    // Reset user scroll tracking during active streaming
-    (paramValueElement as any)._userHasScrolled = false;
-    const preElement = paramValueElement.querySelector('pre');
-    if (preElement) {
-      (preElement as any)._userHasScrolled = false;
-    }
-
-    // Force scroll to bottom for streaming content
-    ScrollUtils.performOptimizedScroll(paramValueElement, true);
-  },
+  });
 };
-
-// Inject enhanced streaming styles for better UX
-const injectStreamingStyles = (() => {
-  let injected = false;
-  return () => {
-    if (injected) return;
-    injected = true;
-
-    const style = DOMUtils.createElement<HTMLStyleElement>('style');
-    style.textContent = `
-      .streaming-param-name {
-        position: relative;
-      }
-      
-      .param-value[data-streaming="true"] {
-        position: relative;
-        background: linear-gradient(135deg, 
-          rgba(0, 212, 255, 0.03) 0%, 
-          rgba(0, 153, 204, 0.01) 100%);
-        border-left: 2px solid rgba(0, 212, 255, 0.2);
-        padding-left: 8px;
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-      }
-      
-      /* Enhanced scrolling styles */
-      .param-value[data-streaming="true"] {
-        overflow-y: auto !important;
-        max-height: 300px !important;
-        scroll-behavior: smooth !important;
-      }
-      
-      .param-value[data-streaming="true"]::-webkit-scrollbar {
-        width: 6px;
-      }
-      
-      .param-value[data-streaming="true"]::-webkit-scrollbar-track {
-        background: rgba(0, 0, 0, 0.1);
-        border-radius: 3px;
-      }
-      
-      .param-value[data-streaming="true"]::-webkit-scrollbar-thumb {
-        background: rgba(0, 212, 255, 0.5);
-        border-radius: 3px;
-        transition: background 0.2s ease;
-      }
-      
-      .param-value[data-streaming="true"]::-webkit-scrollbar-thumb:hover {
-        background: rgba(0, 212, 255, 0.8);
-      }
-      
-      /* Fix text color inheritance for both themes */
-      .function-block.theme-light .param-value[data-streaming="true"] pre,
-      .function-block:not(.theme-dark) .param-value[data-streaming="true"] pre {
-        color: inherit !important;
-      }
-      
-      .function-block.theme-dark .param-value[data-streaming="true"] pre {
-        color: inherit !important;
-      }
-      
-      /* Spinner animation styles - ensure they're loaded */
-      .spinner {
-        display: inline-block;
-        width: 14px;
-        height: 14px;
-        border: 2px solid rgba(26, 115, 232, 0.3);
-        border-top: 2px solid #1a73e8;
-        border-radius: 50%;
-        animation: spinner-spin 1s linear infinite;
-        flex-shrink: 0;
-        will-change: transform;
-        transform: translate3d(0, 0, 0);
-        backface-visibility: hidden;
-        contain: layout style;
-      }
-      
-      .function-block.theme-dark .spinner {
-        border: 2px solid rgba(138, 180, 248, 0.3);
-        border-top: 2px solid #8ab4f8;
-      }
-      
-      @keyframes spinner-spin {
-        0% { transform: rotate(0deg) translate3d(0,0,0); }
-        100% { transform: rotate(360deg) translate3d(0,0,0); }
-      }
-    `;
-    document.head.appendChild(style);
-  };
-})();
 
 // State management for rendered elements
 export const processedElements = new WeakSet<HTMLElement>();
@@ -393,7 +159,7 @@ export const renderedFunctionBlocks = new Map<string, HTMLDivElement>();
 
 // Auto expand/collapse utilities
 const AutoExpandUtils = {
-  expandBlock: (blockDiv: HTMLDivElement, animate: boolean = true): void => {
+  expandBlock: (blockDiv: HTMLDivElement): void => {
     if (blockDiv.classList.contains('expanded')) return;
 
     const expandButton = blockDiv.querySelector('.expand-button') as HTMLButtonElement;
@@ -403,58 +169,47 @@ const AutoExpandUtils = {
 
     blockDiv.classList.add('expanded', 'auto-expanded');
 
-    if (animate) {
-      // Smooth expansion animation
+    // Smooth expansion animation
+    DOMUtils.applyStyles(expandableContent, {
+      display: 'block',
+      maxHeight: '0px',
+      opacity: '0',
+      paddingTop: '0',
+      paddingBottom: '0',
+    });
+
+    const targetHeight = expandableContent.scrollHeight + 24;
+
+    requestAnimationFrame(() => {
       DOMUtils.applyStyles(expandableContent, {
-        display: 'block',
-        maxHeight: '0px',
-        opacity: '0',
-        paddingTop: '0',
-        paddingBottom: '0',
-      });
-
-      const targetHeight = expandableContent.scrollHeight + 24;
-
-      requestAnimationFrame(() => {
-        DOMUtils.applyStyles(expandableContent, {
-          maxHeight: targetHeight + 'px',
-          opacity: '1',
-          paddingTop: '12px',
-          paddingBottom: '12px',
-          transition: 'max-height 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease, padding 0.4s ease',
-        });
-
-        const expandIcon = expandButton.querySelector('svg path');
-        if (expandIcon) {
-          expandIcon.setAttribute('d', 'M16 14l-4-4-4 4');
-        }
-        expandButton.title = 'Collapse function details';
-      });
-
-      // Release the height clamp after the animation so content that streams in
-      // afterwards is not clipped at the height measured at expand time.
-      PerformanceUtils.setManagedTimeout(
-        'expand-' + blockDiv.getAttribute('data-block-id'),
-        () => {
-          if (blockDiv.classList.contains('expanded')) {
-            expandableContent.style.maxHeight = 'none';
-          }
-        },
-        450,
-      );
-    } else {
-      // Instant expansion
-      DOMUtils.applyStyles(expandableContent, {
-        display: 'block',
-        maxHeight: 'none',
+        maxHeight: targetHeight + 'px',
         opacity: '1',
         paddingTop: '12px',
         paddingBottom: '12px',
+        transition: 'max-height 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease, padding 0.4s ease',
       });
-    }
+
+      const expandIcon = expandButton.querySelector('svg path');
+      if (expandIcon) {
+        expandIcon.setAttribute('d', 'M16 14l-4-4-4 4');
+      }
+      expandButton.title = 'Collapse function details';
+    });
+
+    // Release the height clamp after the animation so content that streams in
+    // afterwards is not clipped at the height measured at expand time.
+    PerformanceUtils.setManagedTimeout(
+      'expand-' + blockDiv.getAttribute('data-block-id'),
+      () => {
+        if (blockDiv.classList.contains('expanded')) {
+          expandableContent.style.maxHeight = 'none';
+        }
+      },
+      450,
+    );
   },
 
-  collapseBlock: (blockDiv: HTMLDivElement, animate: boolean = true): void => {
+  collapseBlock: (blockDiv: HTMLDivElement): void => {
     if (!blockDiv.classList.contains('expanded') || !blockDiv.classList.contains('auto-expanded')) return;
 
     const expandButton = blockDiv.querySelector('.expand-button') as HTMLButtonElement;
@@ -464,44 +219,33 @@ const AutoExpandUtils = {
 
     blockDiv.classList.remove('expanded', 'auto-expanded');
 
-    if (animate) {
-      // Smooth collapse animation
-      const currentHeight = expandableContent.scrollHeight;
-      expandableContent.style.maxHeight = currentHeight + 'px';
-      expandableContent.offsetHeight; // Force reflow
+    // Smooth collapse animation
+    const currentHeight = expandableContent.scrollHeight;
+    expandableContent.style.maxHeight = currentHeight + 'px';
+    expandableContent.offsetHeight; // Force reflow
 
-      requestAnimationFrame(() => {
-        DOMUtils.applyStyles(expandableContent, {
-          maxHeight: '0px',
-          opacity: '0',
-          paddingTop: '0',
-          paddingBottom: '0',
-          transition: 'max-height 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease, padding 0.4s ease',
-        });
-
-        const expandIcon = expandButton.querySelector('svg path');
-        if (expandIcon) {
-          expandIcon.setAttribute('d', 'M8 10l4 4 4-4');
-        }
-        expandButton.title = 'Expand function details';
-      });
-
-      // Hide after animation completes
-      setTimeout(() => {
-        if (!blockDiv.classList.contains('expanded')) {
-          expandableContent.style.display = 'none';
-        }
-      }, 400);
-    } else {
-      // Instant collapse
+    requestAnimationFrame(() => {
       DOMUtils.applyStyles(expandableContent, {
-        display: 'none',
         maxHeight: '0px',
         opacity: '0',
         paddingTop: '0',
         paddingBottom: '0',
+        transition: 'max-height 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease, padding 0.4s ease',
       });
-    }
+
+      const expandIcon = expandButton.querySelector('svg path');
+      if (expandIcon) {
+        expandIcon.setAttribute('d', 'M8 10l4 4 4-4');
+      }
+      expandButton.title = 'Expand function details';
+    });
+
+    // Hide after animation completes
+    setTimeout(() => {
+      if (!blockDiv.classList.contains('expanded')) {
+        expandableContent.style.display = 'none';
+      }
+    }, 400);
   },
 
   scheduleAutoCollapse: (blockDiv: HTMLDivElement, delay: number = 2000): void => {
@@ -517,7 +261,7 @@ const AutoExpandUtils = {
         // Only collapse if no streaming is active and block is auto-expanded
         const stillStreaming = blockDiv.querySelector('[data-streaming="true"]');
         if (!stillStreaming && blockDiv.classList.contains('auto-expanded')) {
-          AutoExpandUtils.collapseBlock(blockDiv, true);
+          AutoExpandUtils.collapseBlock(blockDiv);
         }
       },
       delay,
@@ -527,7 +271,7 @@ const AutoExpandUtils = {
 
 // Function block element creation utilities
 const BlockElementUtils = {
-  createFunctionNameSection: (functionName: string, callId: string, isComplete: boolean): HTMLDivElement => {
+  createFunctionNameSection: (functionName: string, isComplete: boolean): HTMLDivElement => {
     const functionNameElement = DOMUtils.createElement<HTMLDivElement>('div', 'function-name');
 
     const leftSection = DOMUtils.createElement<HTMLDivElement>('div', 'function-name-left');
@@ -552,12 +296,6 @@ const BlockElementUtils = {
     leftSection.appendChild(functionNameRow);
 
     const rightSection = DOMUtils.createElement<HTMLDivElement>('div', 'function-name-right');
-
-    if (callId) {
-      const callIdElement = DOMUtils.createElement<HTMLSpanElement>('span', 'call-id');
-      callIdElement.textContent = callId;
-      rightSection.appendChild(callIdElement);
-    }
 
     functionNameElement.appendChild(leftSection);
     functionNameElement.appendChild(rightSection);
@@ -698,10 +436,9 @@ const ParamElementUtils = {
     return paramNameElement;
   },
 
-  createParamValue: (paramId: string, name: string): HTMLDivElement => {
+  createParamValue: (paramId: string): HTMLDivElement => {
     const paramValueElement = DOMUtils.createElement<HTMLDivElement>('div', 'param-value', {
       'data-param-id': paramId,
-      'data-param-name': name,
     });
 
     DOMUtils.applyStyles(paramValueElement, STREAMING_STYLES.paramValue);
@@ -766,10 +503,9 @@ const ParamElementUtils = {
 
         ParamElementUtils.checkAndApplyOverflow(paramValueElement);
         paramValueElement.setAttribute('data-streaming-styled', 'true');
-        ScrollUtils.setupScrollTracking(paramValueElement);
       }
 
-      ScrollUtils.performStreamingScroll(paramValueElement);
+      scrollToEnd(paramValueElement);
       // Streaming state is cleared only when the parser reports the param complete
       // (the else branch below) — no timeout-based teardown that caused collapse/re-expand churn.
     } else {
@@ -839,7 +575,7 @@ const renderCard = (
   const functionName = cardInfo.functionName || 'function';
   const callId = cardInfo.callId || `block-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
   const description = cardInfo.description;
-  const partialParameters = extractJSONParameters(rawContent);
+  const parameters = extractJSONParameters(rawContent);
 
   const blockDiv = existingDiv || DOMUtils.createElement<HTMLDivElement>('div');
 
@@ -853,15 +589,11 @@ const renderCard = (
 
   if (!isNewRender) {
     const justCompleted = previousCompletionStatus === false && isComplete;
-    const justBecameIncomplete = previousCompletionStatus === true && !isComplete;
     if (justCompleted) {
       blockDiv.classList.remove('function-loading');
       blockDiv.classList.add('function-complete');
       blockDiv.querySelector('.spinner')?.remove();
       clearInterrupted(blockDiv);
-    } else if (justBecameIncomplete && !blockDiv.classList.contains('function-complete')) {
-      blockDiv.classList.remove('function-complete');
-      blockDiv.classList.add('function-loading');
     }
   } else {
     if (!isComplete) {
@@ -869,28 +601,13 @@ const renderCard = (
     }
   }
 
-  const cachedElements = CacheUtils.getCachedElements(blockDiv);
-
-  let functionNameElement = cachedElements.functionNameElement;
+  let functionNameElement = blockDiv.querySelector<HTMLDivElement>('.function-name');
   if (!functionNameElement) {
-    functionNameElement = BlockElementUtils.createFunctionNameSection(functionName, callId, isComplete);
+    functionNameElement = BlockElementUtils.createFunctionNameSection(functionName, isComplete);
     blockDiv.appendChild(functionNameElement);
-    cachedElements.functionNameElement = functionNameElement;
-    elementQueryCache.set(blockDiv, { ...cachedElements, lastCacheTime: Date.now() });
   } else {
     const nameText = functionNameElement.querySelector<HTMLSpanElement>('.function-name-text');
     if (nameText) DOMUtils.updateTextIfChanged(nameText, functionName);
-
-    const callIdElement = functionNameElement.querySelector<HTMLSpanElement>('.call-id');
-    if (callId) {
-      if (callIdElement) {
-        DOMUtils.updateTextIfChanged(callIdElement, callId);
-      } else {
-        const newCallId = DOMUtils.createElement<HTMLSpanElement>('span', 'call-id');
-        newCallId.textContent = callId;
-        functionNameElement.appendChild(newCallId);
-      }
-    }
   }
 
   let expandButton = functionNameElement?.querySelector('.expand-button') as HTMLButtonElement | null;
@@ -948,17 +665,14 @@ const renderCard = (
     }
   }
 
-  let paramsContainer = cachedElements.paramsContainer;
+  let paramsContainer = blockDiv.querySelector<HTMLDivElement>('.function-params');
   if (!paramsContainer) {
     paramsContainer = DOMUtils.createElement<HTMLDivElement>('div', 'function-params');
     DOMUtils.applyStyles(paramsContainer, STREAMING_STYLES.paramsContainer);
     expandableContent!.appendChild(paramsContainer);
-
-    cachedElements.paramsContainer = paramsContainer;
-    elementQueryCache.set(blockDiv, { ...cachedElements, lastCacheTime: Date.now() });
   }
 
-  Object.entries(partialParameters).forEach(([paramName, extractedValue]) => {
+  Object.entries(parameters).forEach(([paramName, extractedValue]) => {
     // JSON param streams until this segment's function_call_end arrives.
     const isParamStreaming = !isComplete;
     const paramId = `${cardId}-${paramName}`;
@@ -967,12 +681,8 @@ const renderCard = (
     });
   });
 
-  let completeParameters: Record<string, any> | null = null;
-  if (isComplete) {
-    completeParameters = extractJSONParameters(rawContent);
-    if (blockDiv.classList.contains('auto-expanded')) {
-      AutoExpandUtils.scheduleAutoCollapse(blockDiv, 1500);
-    }
+  if (isComplete && blockDiv.classList.contains('auto-expanded')) {
+    AutoExpandUtils.scheduleAutoCollapse(blockDiv, 1500);
   }
 
   if (isNewRender) {
@@ -986,17 +696,14 @@ const renderCard = (
     }
   }
 
-  let buttonContainer = cachedElements.buttonContainer;
+  let buttonContainer = blockDiv.querySelector<HTMLDivElement>('.function-buttons');
   if (!buttonContainer) {
     buttonContainer = DOMUtils.createElement<HTMLDivElement>('div', 'function-buttons');
-    // Run sits in the header row; clicks there must not toggle the card open.
+    // Holds the status badge; clicks there must not toggle the card open.
     buttonContainer.onclick = e => e.stopPropagation();
     const headerRight = blockDiv.querySelector('.function-name-right');
     if (headerRight) headerRight.insertBefore(buttonContainer, headerRight.querySelector('.expand-button'));
     else blockDiv.appendChild(buttonContainer);
-
-    cachedElements.buttonContainer = buttonContainer;
-    elementQueryCache.set(blockDiv, { ...cachedElements, lastCacheTime: Date.now() });
   }
 
   if (isComplete) {
@@ -1004,13 +711,12 @@ const renderCard = (
       addRawToggle(expandableContent!, rawContent);
     }
 
-    if (!completeParameters) completeParameters = extractJSONParameters(rawContent);
     blockDiv.dataset.mcpFunctionName = functionName;
     blockDiv.dataset.mcpCallId = callId;
     blockDiv._mcpCallMeta = {
       functionName,
       callId,
-      params: completeParameters || {},
+      params: parameters,
       rawContent,
     };
     ensureCardStatusBadge(buttonContainer!);
@@ -1038,10 +744,8 @@ export const setCardInterrupted = (card: HTMLElement): void => {
  */
 export const renderFunctionCall = (block: HTMLPreElement): boolean => {
   // A target inside another target (or inside a card) would show the same call twice.
-  if (block.parentElement?.closest(CONFIG.toolCallSelector)) return false;
+  if (block.parentElement?.closest(AISTUDIO.codeBlockText.sel)) return false;
   if (block.closest('.function-block')) return false;
-
-  injectStreamingStyles();
 
   const text = getCodeBlockText(block);
   const { hasFunctionCalls, isComplete } = detectFunctionCalls(text);
@@ -1076,43 +780,17 @@ const createOrUpdateParamElement = (
   isStreaming: boolean,
 ): void => {
   const paramId = `${blockId}-${name}`;
-  const paramElementCache = elementQueryCache.get(container) || { lastCacheTime: Date.now() };
-  const paramCache = paramElementCache as any;
+  let paramNameElement = container.querySelector<HTMLDivElement>(`.param-name[data-param-id="${paramId}"]`);
+  let paramValueElement = container.querySelector<HTMLDivElement>(`.param-value[data-param-id="${paramId}"]`);
 
-  let paramNameElement = paramCache[`name-${paramId}`] as HTMLDivElement | undefined;
-  let paramValueElement = paramCache[`value-${paramId}`] as HTMLDivElement | undefined;
-
-  // Query DOM if not in cache
-  if (!paramNameElement || !paramValueElement) {
-    paramNameElement =
-      paramNameElement ||
-      container.querySelector<HTMLDivElement>(`.param-name[data-param-id="${paramId}"]`) ||
-      document.querySelector<HTMLDivElement>(`.param-name[data-param-id="${paramId}"]`) ||
-      undefined;
-    paramValueElement =
-      paramValueElement ||
-      container.querySelector<HTMLDivElement>(`.param-value[data-param-id="${paramId}"]`) ||
-      document.querySelector<HTMLDivElement>(`.param-value[data-param-id="${paramId}"]`) ||
-      undefined;
-
-    if (paramNameElement) paramCache[`name-${paramId}`] = paramNameElement;
-    if (paramValueElement) paramCache[`value-${paramId}`] = paramValueElement;
-    elementQueryCache.set(container, paramCache);
-  }
-
-  // Create elements if they don't exist
   if (!paramNameElement) {
     paramNameElement = ParamElementUtils.createParamName(name, paramId);
     container.appendChild(paramNameElement);
-    paramCache[`name-${paramId}`] = paramNameElement;
-    elementQueryCache.set(container, paramCache);
   }
 
   if (!paramValueElement) {
-    paramValueElement = ParamElementUtils.createParamValue(paramId, name);
+    paramValueElement = ParamElementUtils.createParamValue(paramId);
     container.appendChild(paramValueElement);
-    paramCache[`value-${paramId}`] = paramValueElement;
-    elementQueryCache.set(container, paramCache);
   }
 
   // Update content if changed
@@ -1140,23 +818,19 @@ const createOrUpdateParamElement = (
     // The outer batchStreamingUpdate already coalesces at ~60fps; write synchronously
     // instead of deferring through another rAF (which added ~1 frame + risked interleaving).
     ParamElementUtils.updateContent(preElement, displayValue);
-    if (isStreaming) {
-      ScrollUtils.performStreamingScroll(paramValueElement);
-    }
   } else {
     if (paramValueElement.textContent !== displayValue) {
       paramValueElement.textContent = displayValue;
     }
   }
 
-  paramValueElement.setAttribute('data-param-value', JSON.stringify(value));
   ParamElementUtils.handleStreamingState(paramNameElement, paramValueElement, paramId, isStreaming);
 
   // Handle auto-expansion for streaming content
   if (isStreaming) {
     const blockDiv = container.closest('.function-block') as HTMLDivElement;
     if (blockDiv && !blockDiv.classList.contains('expanded')) {
-      AutoExpandUtils.expandBlock(blockDiv, true);
+      AutoExpandUtils.expandBlock(blockDiv);
     }
   }
 };

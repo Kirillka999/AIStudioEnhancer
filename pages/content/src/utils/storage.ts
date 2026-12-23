@@ -1,71 +1,33 @@
 import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('Storage');
-const TOOL_ENABLEMENT_KEY = 'mcp_tool_enablement';
 
-/**
- * Get tool enablement state from chrome.storage.local
- * Returns a Set of enabled tool names
- */
-export const getToolEnablementState = async (): Promise<Set<string>> => {
+/** Null if nothing was saved yet, or it cannot be read. */
+const readNames = async (key: string): Promise<Set<string> | null> => {
   try {
-    if (!chrome.storage || !chrome.storage.local) {
-      logger.debug('Chrome storage API not available');
-      return new Set();
-    }
-
-    const result = await chrome.storage.local.get(TOOL_ENABLEMENT_KEY);
-    const enabledToolsArray =
-      result && typeof result === 'object' ? (result[TOOL_ENABLEMENT_KEY] as string[]) : undefined;
-
-    if (!enabledToolsArray || !Array.isArray(enabledToolsArray)) {
-      logger.debug('No stored tool enablement state found, returning empty set');
-      return new Set();
-    }
-
-    logger.debug(`Retrieved tool enablement state: ${enabledToolsArray.length} enabled tools`);
-    return new Set(enabledToolsArray);
-  } catch (error) {
-    logger.debug(`Error retrieving tool enablement state: ${error instanceof Error ? error.message : String(error)}`);
-    return new Set();
-  }
-};
-
-/**
- * Save tool enablement state to chrome.storage.local
- * Takes a Set of enabled tool names and persists it
- */
-export const saveToolEnablementState = async (enabledTools: Set<string>): Promise<void> => {
-  try {
-    if (!chrome.storage || !chrome.storage.local) {
-      logger.debug('Chrome storage API not available');
-      return;
-    }
-
-    const enabledToolsArray = Array.from(enabledTools);
-    await chrome.storage.local.set({ [TOOL_ENABLEMENT_KEY]: enabledToolsArray });
-    logger.debug(`Saved tool enablement state: ${enabledToolsArray.length} enabled tools`);
-  } catch (error) {
-    logger.debug(`Error saving tool enablement state: ${error instanceof Error ? error.message : String(error)}`);
-  }
-};
-
-const KNOWN_TOOLS_KEY = 'mcp_tool_known';
-
-/** Tool names seen before (null until first recorded), so never-seen tools can default to enabled. */
-export const getKnownTools = async (): Promise<Set<string> | null> => {
-  try {
-    const value = (await chrome.storage.local.get(KNOWN_TOOLS_KEY))?.[KNOWN_TOOLS_KEY];
+    const value = (await chrome.storage.local.get(key))[key];
     return Array.isArray(value) ? new Set(value as string[]) : null;
-  } catch {
+  } catch (error) {
+    logger.debug(`Could not read ${key}:`, error);
     return null;
   }
 };
 
-export const saveKnownTools = async (known: Set<string>): Promise<void> => {
+const saveNames = async (key: string, names: Set<string>): Promise<void> => {
   try {
-    await chrome.storage.local.set({ [KNOWN_TOOLS_KEY]: Array.from(known) });
+    await chrome.storage.local.set({ [key]: Array.from(names) });
   } catch (error) {
-    logger.debug(`Error saving known tools: ${error instanceof Error ? error.message : String(error)}`);
+    logger.debug(`Could not save ${key}:`, error);
   }
 };
+
+const ENABLED_TOOLS_KEY = 'mcp_tool_enablement';
+const KNOWN_TOOLS_KEY = 'mcp_tool_known';
+
+export const getToolEnablementState = async (): Promise<Set<string>> =>
+  (await readNames(ENABLED_TOOLS_KEY)) ?? new Set();
+export const saveToolEnablementState = (names: Set<string>): Promise<void> => saveNames(ENABLED_TOOLS_KEY, names);
+
+/** Tool names seen before (null until first recorded), so never-seen tools can default to enabled. */
+export const getKnownTools = (): Promise<Set<string> | null> => readNames(KNOWN_TOOLS_KEY);
+export const saveKnownTools = (names: Set<string>): Promise<void> => saveNames(KNOWN_TOOLS_KEY, names);

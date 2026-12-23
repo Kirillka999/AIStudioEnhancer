@@ -1,10 +1,9 @@
 import { resolve } from 'node:path';
 import { defineConfig, type PluginOption } from 'vite';
-import libAssetsPlugin from '@laynezh/vite-plugin-lib-assets';
 import makeManifestPlugin from './utils/plugins/make-manifest-plugin.js';
 import { watchPublicPlugin, watchRebuildPlugin } from '@extension/hmr';
 import { watchOption } from '@extension/vite-config';
-import env, { IS_DEV, IS_PROD } from '@extension/env';
+import { IS_DEV, IS_PROD } from '@extension/env';
 
 const rootDir = resolve(import.meta.dirname);
 const srcDir = resolve(rootDir, 'src');
@@ -23,22 +22,8 @@ const ignoreTransformCache: PluginOption = {
 };
 
 export default defineConfig({
-  define: {
-    'process.env': env,
-  },
-  envPrefix: ['VITE_', 'CEB_'],
-  resolve: {
-    alias: {
-      '@root': rootDir,
-      '@src': srcDir,
-      '@assets': resolve(srcDir, 'assets'),
-    },
-  },
   plugins: [
     IS_DEV && ignoreTransformCache,
-    libAssetsPlugin({
-      outputPath: outDir,
-    }) as PluginOption,
     watchPublicPlugin(),
     makeManifestPlugin({ outDir }),
     IS_DEV && watchRebuildPlugin({ reload: true, id: 'chrome-extension-hmr' }),

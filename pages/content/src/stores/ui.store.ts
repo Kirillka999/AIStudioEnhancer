@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createJSONStorage, devtools, persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('useUIStore');
@@ -58,98 +58,79 @@ const initialState = {
 };
 
 export const useUIStore = create<UIState>()(
-  devtools(
-    persist(
-      set => ({
-        ...initialState,
+  persist(
+    set => ({
+      ...initialState,
 
-        setMCPEnabled: (enabled: boolean, reason?: string) => {
-          set({ mcpEnabled: enabled });
+      setMCPEnabled: (enabled: boolean, reason?: string) => {
+        set({ mcpEnabled: enabled });
 
-          logger.debug(`MCP toggle set to ${enabled}. Reason: ${reason || 'user action'}`);
-        },
-
-        setMessageQueuesEnabled: (enabled: boolean) => {
-          set({ messageQueuesEnabled: enabled });
-          logger.debug(`Message queues toggle set to ${enabled}`);
-        },
-
-        setBlockAbTestsEnabled: (enabled: boolean) => {
-          set({ blockAbTestsEnabled: enabled });
-          logger.debug(`Block A/B tests toggle set to ${enabled}`);
-        },
-
-        setBlockWinterEffectsEnabled: (enabled: boolean) => {
-          set({ blockWinterEffectsEnabled: enabled });
-        },
-
-        setBetterMessageButtonsEnabled: (enabled: boolean) => {
-          set({ betterMessageButtonsEnabled: enabled });
-        },
-
-        setRetryInternalErrorsEnabled: (enabled: boolean) => {
-          set({ retryInternalErrorsEnabled: enabled });
-        },
-
-        setInternalErrorRetrySec: (seconds: number) => {
-          const value = Number.isFinite(seconds) ? Math.min(3600, Math.max(1, Math.round(seconds))) : 2;
-          set({ internalErrorRetrySec: value });
-        },
-
-        setMcpUnreachableTimeoutSec: (seconds: number) => {
-          const value = Number.isFinite(seconds) ? Math.min(3600, Math.max(0, Math.round(seconds))) : 60;
-          set({ mcpUnreachableTimeoutSec: value });
-        },
-
-        setToolCallTimeoutSec: (seconds: number) => {
-          const value = Number.isFinite(seconds) ? Math.min(3600, Math.max(5, Math.round(seconds))) : 30;
-          set({ toolCallTimeoutSec: value });
-        },
-
-        setQuoteSelectionEnabled: (enabled: boolean) => {
-          set({ quoteSelectionEnabled: enabled });
-          logger.debug(`Quote selection toggle set to ${enabled}`);
-        },
-
-        setTypeAnywhereEnabled: (enabled: boolean) => {
-          set({ typeAnywhereEnabled: enabled });
-        },
-
-        setCustomSttEnabled: (enabled: boolean) => {
-          set({ customSttEnabled: enabled });
-          logger.debug(`Custom STT toggle set to ${enabled}`);
-        },
-
-        setCustomSttConfig: (config: { serverUrl?: string; apiKey?: string }) => {
-          set(state => ({
-            customSttServerUrl: config.serverUrl !== undefined ? config.serverUrl : state.customSttServerUrl,
-            customSttApiKey: config.apiKey !== undefined ? config.apiKey : state.customSttApiKey,
-          }));
-          logger.debug('Custom STT config updated');
-        },
-      }),
-      {
-        name: STORAGE_KEY,
-        storage: createJSONStorage(() => localStorage),
-        partialize: state => ({
-          mcpEnabled: state.mcpEnabled, // Persist MCP toggle state across page refreshes
-          messageQueuesEnabled: state.messageQueuesEnabled,
-          blockAbTestsEnabled: state.blockAbTestsEnabled,
-          blockWinterEffectsEnabled: state.blockWinterEffectsEnabled,
-          betterMessageButtonsEnabled: state.betterMessageButtonsEnabled,
-          retryInternalErrorsEnabled: state.retryInternalErrorsEnabled,
-          internalErrorRetrySec: state.internalErrorRetrySec,
-          mcpUnreachableTimeoutSec: state.mcpUnreachableTimeoutSec,
-          toolCallTimeoutSec: state.toolCallTimeoutSec,
-          quoteSelectionEnabled: state.quoteSelectionEnabled,
-          typeAnywhereEnabled: state.typeAnywhereEnabled,
-          customSttEnabled: state.customSttEnabled,
-          customSttServerUrl: state.customSttServerUrl,
-          customSttApiKey: state.customSttApiKey,
-        }),
+        logger.debug(`MCP toggle set to ${enabled}. Reason: ${reason || 'user action'}`);
       },
-    ),
-    { name: 'UIStore', store: 'ui' },
+
+      setMessageQueuesEnabled: (enabled: boolean) => {
+        set({ messageQueuesEnabled: enabled });
+        logger.debug(`Message queues toggle set to ${enabled}`);
+      },
+
+      setBlockAbTestsEnabled: (enabled: boolean) => {
+        set({ blockAbTestsEnabled: enabled });
+        logger.debug(`Block A/B tests toggle set to ${enabled}`);
+      },
+
+      setBlockWinterEffectsEnabled: (enabled: boolean) => {
+        set({ blockWinterEffectsEnabled: enabled });
+      },
+
+      setBetterMessageButtonsEnabled: (enabled: boolean) => {
+        set({ betterMessageButtonsEnabled: enabled });
+      },
+
+      setRetryInternalErrorsEnabled: (enabled: boolean) => {
+        set({ retryInternalErrorsEnabled: enabled });
+      },
+
+      setInternalErrorRetrySec: (seconds: number) => {
+        const value = Number.isFinite(seconds) ? Math.min(3600, Math.max(1, Math.round(seconds))) : 2;
+        set({ internalErrorRetrySec: value });
+      },
+
+      setMcpUnreachableTimeoutSec: (seconds: number) => {
+        const value = Number.isFinite(seconds) ? Math.min(3600, Math.max(0, Math.round(seconds))) : 60;
+        set({ mcpUnreachableTimeoutSec: value });
+      },
+
+      setToolCallTimeoutSec: (seconds: number) => {
+        const value = Number.isFinite(seconds) ? Math.min(3600, Math.max(5, Math.round(seconds))) : 30;
+        set({ toolCallTimeoutSec: value });
+      },
+
+      setQuoteSelectionEnabled: (enabled: boolean) => {
+        set({ quoteSelectionEnabled: enabled });
+        logger.debug(`Quote selection toggle set to ${enabled}`);
+      },
+
+      setTypeAnywhereEnabled: (enabled: boolean) => {
+        set({ typeAnywhereEnabled: enabled });
+      },
+
+      setCustomSttEnabled: (enabled: boolean) => {
+        set({ customSttEnabled: enabled });
+        logger.debug(`Custom STT toggle set to ${enabled}`);
+      },
+
+      setCustomSttConfig: (config: { serverUrl?: string; apiKey?: string }) => {
+        set(state => ({
+          customSttServerUrl: config.serverUrl !== undefined ? config.serverUrl : state.customSttServerUrl,
+          customSttApiKey: config.apiKey !== undefined ? config.apiKey : state.customSttApiKey,
+        }));
+        logger.debug('Custom STT config updated');
+      },
+    }),
+    {
+      name: STORAGE_KEY,
+      storage: createJSONStorage(() => localStorage),
+    },
   ),
 );
 

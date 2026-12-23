@@ -7,10 +7,9 @@ import { IS_DEV, IS_PROD } from '@extension/env';
 
 export const watchOption = IS_DEV
   ? {
-      exclude: [/\/pages\/content-ui\/dist\/.*\.(css)$/],
       chokidar: {
         awaitWriteFinish: true,
-        ignored: [/\/packages\/.*\.(ts|tsx|map)$/, /\/pages\/content-ui\/dist\/.*/],
+        ignored: [/\/packages\/.*\.(ts|tsx|map)$/],
       },
     }
   : undefined;

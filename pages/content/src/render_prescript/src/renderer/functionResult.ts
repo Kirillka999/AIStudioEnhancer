@@ -16,7 +16,6 @@ interface ExpandableConfig {
   headerText: string;
   expandTitle: string;
   collapseTitle: string;
-  callId?: string;
 }
 
 /**
@@ -70,14 +69,6 @@ const createExpandableHeader = (
   // Create right section
   const rightSection = document.createElement('div');
   rightSection.className = 'function-name-right';
-
-  // Add call ID if available (for function results)
-  if (config.callId) {
-    const callIdElement = document.createElement('div');
-    callIdElement.className = 'call-id';
-    callIdElement.textContent = config.callId;
-    rightSection.appendChild(callIdElement);
-  }
 
   // Create expand button
   const expandButton = document.createElement('button');
@@ -184,81 +175,12 @@ const replaceBlockContent = (block: HTMLElement, newContent: HTMLElement): void 
   block.appendChild(newContent);
 };
 
-/**
- * Renders different content types in the function result
- */
-const renderFunctionResultContent = (resultContent: string, contentArea: HTMLDivElement): void => {
+/** JSON is pretty-printed, anything else is shown as it is. */
+const formatResult = (text: string): string => {
   try {
-    const jsonResult = JSON.parse(resultContent);
-
-    // If it's JSON and has content array, render it properly
-    if (jsonResult && jsonResult.content && Array.isArray(jsonResult.content)) {
-      // Render each content item
-      jsonResult.content.forEach((item: any) => {
-        if (item.type === 'text') {
-          const textDiv = document.createElement('div');
-          textDiv.className = 'function-result-text';
-          textDiv.style.margin = '0 0 10px 0';
-          textDiv.style.whiteSpace = 'pre-wrap';
-          textDiv.style.wordBreak = 'break-word';
-          textDiv.textContent = item.text;
-          contentArea.appendChild(textDiv);
-        } else if (item.type === 'image' && item.url) {
-          const imgContainer = document.createElement('div');
-          imgContainer.className = 'function-result-image';
-          imgContainer.style.margin = '10px 0';
-
-          const img = document.createElement('img');
-          img.src = item.url;
-          img.alt = item.alt || 'Image';
-          img.style.maxWidth = '100%';
-          img.style.borderRadius = '4px';
-
-          imgContainer.appendChild(img);
-          contentArea.appendChild(imgContainer);
-        } else if (item.type === 'code' && item.code) {
-          const codeContainer = document.createElement('div');
-          codeContainer.className = 'function-result-code';
-          codeContainer.style.margin = '10px 0';
-          codeContainer.style.backgroundColor = 'rgba(0, 0, 0, 0.05)';
-          codeContainer.style.borderRadius = '4px';
-          codeContainer.style.padding = '10px';
-
-          const pre = document.createElement('pre');
-          pre.style.margin = '0';
-          pre.style.whiteSpace = 'pre-wrap';
-          pre.style.wordBreak = 'break-word';
-          pre.style.fontFamily = 'monospace';
-          pre.textContent = item.code;
-
-          codeContainer.appendChild(pre);
-          contentArea.appendChild(codeContainer);
-        } else {
-          // For unknown types, just render as JSON
-          const unknownDiv = document.createElement('div');
-          unknownDiv.className = 'function-result-unknown';
-          unknownDiv.style.margin = '5px 0';
-          unknownDiv.style.fontFamily = 'monospace';
-          unknownDiv.style.fontSize = '12px';
-          unknownDiv.textContent = JSON.stringify(item, null, 2);
-          contentArea.appendChild(unknownDiv);
-        }
-      });
-    } else {
-      // If it's JSON but not in the expected format, format it nicely
-      const pre = document.createElement('pre');
-      pre.style.margin = '0';
-      pre.style.whiteSpace = 'pre-wrap';
-      pre.style.wordBreak = 'break-word';
-      pre.style.fontFamily = 'monospace';
-      pre.textContent = JSON.stringify(jsonResult, null, 2);
-      contentArea.appendChild(pre);
-    }
-  } catch (e) {
-    // If not JSON, just display as text with proper line breaks
-    contentArea.style.whiteSpace = 'pre-wrap';
-    contentArea.style.wordBreak = 'break-word';
-    contentArea.textContent = resultContent;
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
   }
 };
 
@@ -309,15 +231,8 @@ export const renderFunctionResult = (block: HTMLElement): boolean => {
 
     // Parse every function result in the message (a single combined message may carry several)
     try {
-      const matches = Array.from(content.matchAll(/<function_result([^>]*)>([\s\S]*?)<\/function_result>/g));
-
-      const entries =
-        matches.length > 0
-          ? matches.map(m => ({
-              callId: (m[1].match(/call_id="([^"]*)"/) || [])[1] || '',
-              body: (m[2] || '').trim(),
-            }))
-          : [{ callId: (content.match(/call_id="([^"]*)"/) || [])[1] || '', body: '' }];
+      const matches = Array.from(content.matchAll(/<function_result[^>]*>([\s\S]*?)<\/function_result>/g));
+      const bodies = matches.length > 0 ? matches.map(m => m[1].trim()) : [''];
 
       const wrapper = document.createElement('div');
       wrapper.className = 'mcp-function-results-group';
@@ -325,26 +240,25 @@ export const renderFunctionResult = (block: HTMLElement): boolean => {
       wrapper.style.flexWrap = 'wrap';
       wrapper.style.gap = '6px';
 
-      entries.forEach((entry, idx) => {
-        const itemId = entries.length > 1 ? `${blockId}-${idx}` : blockId;
+      bodies.forEach((body, idx) => {
+        const itemId = bodies.length > 1 ? `${blockId}-${idx}` : blockId;
         const config: ExpandableConfig = {
           blockId: itemId,
           className: 'function-result-container',
           headerText: 'Tool result',
           expandTitle: 'Expand function result',
           collapseTitle: 'Collapse function result',
-          callId: entry.callId,
         };
 
         const contentArea = createThemedContentArea('param-value function-result-content');
-        renderFunctionResultContent(entry.body, contentArea);
+        contentArea.textContent = formatResult(body);
 
         const resultContainer = createExpandableBlock(config, contentArea);
         wrapper.appendChild(resultContainer);
       });
 
       // Replace the original block with our rendered version(s)
-      replaceBlockContent(block, entries.length > 1 ? wrapper : (wrapper.firstElementChild as HTMLElement));
+      replaceBlockContent(block, bodies.length > 1 ? wrapper : (wrapper.firstElementChild as HTMLElement));
 
       return true;
     } catch (e) {
@@ -354,7 +268,5 @@ export const renderFunctionResult = (block: HTMLElement): boolean => {
   } catch (e) {
     logger.error('Error rendering function result:', e);
     return false;
-  } finally {
-    // Reset processing state
   }
 };

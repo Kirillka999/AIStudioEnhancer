@@ -83,8 +83,6 @@ export const addRawToggle = (container: HTMLElement, rawContent: string): void =
 
 /** Shows the result or the error text in the card's results panel. */
 const displayResult = (resultsPanel: HTMLDivElement, success: boolean, result: any, durationMs?: number): void => {
-  const callId = resultsPanel.getAttribute('data-call-id') || '';
-
   // Optimized error message processing
   const processErrorMessage = (errorResult: any): string => {
     let errorMessage = '';
@@ -134,12 +132,8 @@ const displayResult = (resultsPanel: HTMLDivElement, success: boolean, result: a
 
     const left = createElement('span', { className: 'result-header-left' });
     left.appendChild(createElement('span', { className: `result-status-dot ${ok ? 'ok' : 'err'}` }));
-    // Label: function name (or Result/Error), plus #callId when present.
     const label = ok ? 'Result' : 'Error'; // the card header already names the tool
     left.appendChild(createElement('span', { className: 'result-label', textContent: label }));
-    if (callId) {
-      left.appendChild(createElement('span', { className: 'result-callid', textContent: `#${callId}` }));
-    }
     if (!ok && errorInline) {
       left.appendChild(createElement('span', { className: 'result-error-inline', textContent: errorInline }));
     }
@@ -258,7 +252,7 @@ const displayResult = (resultsPanel: HTMLDivElement, success: boolean, result: a
   }
 };
 
-export type CardExecutionState = 'idle' | 'waiting' | 'running' | 'success' | 'error';
+export type CardExecutionState = 'waiting' | 'running' | 'success' | 'error';
 
 /**
  * Ensure a read-only execution status badge exists in the function card header
@@ -279,27 +273,12 @@ export const ensureCardStatusBadge = (buttonContainer: HTMLDivElement): HTMLSpan
  */
 export const setCardExecutionState = (blockDiv: HTMLElement, state: CardExecutionState, detailText?: string): void => {
   blockDiv.classList.remove('exec-waiting', 'exec-running', 'exec-success', 'exec-error');
-  if (state !== 'idle') {
-    blockDiv.classList.add(`exec-${state}`);
-  }
+  blockDiv.classList.add(`exec-${state}`);
 
-  let buttonContainer = blockDiv.querySelector<HTMLDivElement>('.function-buttons');
-  if (!buttonContainer) {
-    buttonContainer = document.createElement('div');
-    buttonContainer.className = 'function-buttons';
-    buttonContainer.onclick = e => e.stopPropagation();
-    const headerRight = blockDiv.querySelector('.function-name-right');
-    if (headerRight) headerRight.insertBefore(buttonContainer, headerRight.querySelector('.expand-button'));
-    else blockDiv.appendChild(buttonContainer);
-  }
-
+  const buttonContainer = blockDiv.querySelector<HTMLDivElement>('.function-buttons');
+  if (!buttonContainer) return;
   const badge = ensureCardStatusBadge(buttonContainer);
   badge.className = `mcp-exec-status-badge is-${state}`;
-
-  if (state === 'idle') {
-    badge.innerHTML = '';
-    return;
-  }
 
   if (state === 'waiting') {
     badge.innerHTML = `<span class="mcp-status-dot"></span><span>${detailText || 'Queued'}</span>`;
@@ -322,8 +301,6 @@ export const setCardExecutionResult = (
   result: any,
   durationMs?: number,
 ): void => {
-  const callId = blockDiv.dataset.mcpCallId || '';
-  const functionName = blockDiv.dataset.mcpFunctionName || '';
   const durLabel = typeof durationMs === 'number' ? formatDuration(durationMs) : '';
   const statusLabel = success ? (durLabel ? `Done · ${durLabel}` : 'Done') : durLabel ? `Error · ${durLabel}` : 'Error';
 
@@ -337,16 +314,8 @@ export const setCardExecutionResult = (
         display: 'block',
         overflow: 'hidden',
       },
-      attributes: {
-        'data-call-id': callId,
-        'data-function-name': functionName,
-      },
     }) as HTMLDivElement;
     blockDiv.appendChild(resultsPanel);
-  } else {
-    resultsPanel.setAttribute('data-call-id', callId);
-    resultsPanel.setAttribute('data-function-name', functionName);
-    resultsPanel.style.display = 'block';
   }
 
   displayResult(resultsPanel, success, result, durationMs);

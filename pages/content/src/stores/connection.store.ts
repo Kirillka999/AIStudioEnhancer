@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { devtools } from 'zustand/middleware';
 import type { ConnectionStatus, ServerConfig } from '../types/stores';
 import { createLogger } from '@extension/shared/lib/logger';
 
@@ -19,46 +18,41 @@ interface ConnectionState {
   startReconnecting: () => void;
 }
 
-export const useConnectionStore = create<ConnectionState>()(
-  devtools(
-    (set, get) => ({
-      status: 'disconnected',
-      // Placeholder until the background sends the saved configuration.
-      serverConfig: {
-        mode: 'local',
-        uri: 'http://localhost:3006/sse',
-        connectionType: 'sse',
-        relay: { url: '', apiKey: '', servers: [] },
-      },
-      relayErrors: {},
-      error: null,
+export const useConnectionStore = create<ConnectionState>()((set, get) => ({
+  status: 'disconnected',
+  // Placeholder until the background sends the saved configuration.
+  serverConfig: {
+    mode: 'local',
+    uri: 'http://localhost:3006/sse',
+    connectionType: 'sse',
+    relay: { url: '', apiKey: '', servers: [] },
+  },
+  relayErrors: {},
+  error: null,
 
-      setServerConfig: config => {
-        set(state => ({ serverConfig: { ...state.serverConfig, ...config } }));
-        logger.debug('Server config updated'); // not its value: it can hold API keys
-      },
+  setServerConfig: config => {
+    set(state => ({ serverConfig: { ...state.serverConfig, ...config } }));
+    logger.debug('Server config updated'); // not its value: it can hold API keys
+  },
 
-      setRelayErrors: errors => set({ relayErrors: errors }),
+  setRelayErrors: errors => set({ relayErrors: errors }),
 
-      setConnected: () => {
-        set({ status: 'connected', error: null });
-        logger.debug('Connected');
-      },
+  setConnected: () => {
+    set({ status: 'connected', error: null });
+    logger.debug('Connected');
+  },
 
-      setDisconnected: error => {
-        set(state => ({
-          status: error ? 'error' : 'disconnected',
-          error: error || state.error, // keep the last error if no new one was given
-        }));
-        logger.debug(`Disconnected. ${error ? 'Error: ' + error : ''}`);
-      },
+  setDisconnected: error => {
+    set(state => ({
+      status: error ? 'error' : 'disconnected',
+      error: error || state.error, // keep the last error if no new one was given
+    }));
+    logger.debug(`Disconnected. ${error ? 'Error: ' + error : ''}`);
+  },
 
-      startReconnecting: () => {
-        if (get().status === 'connected') return;
-        set({ status: 'reconnecting' });
-        logger.debug('Reconnecting...');
-      },
-    }),
-    { name: 'ConnectionStore', store: 'connection' },
-  ),
-);
+  startReconnecting: () => {
+    if (get().status === 'connected') return;
+    set({ status: 'reconnecting' });
+    logger.debug('Reconnecting...');
+  },
+}));

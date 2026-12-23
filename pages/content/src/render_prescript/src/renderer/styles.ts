@@ -132,7 +132,7 @@ const baseStyles = `
     transform: translate3d(0, 0, 0);
   }
   
-  /* Right section of function header (expand button + call-id) */
+  /* Right section of function header (status badge + expand button) */
   .function-name-right {
     display: flex;
     align-items: center;
@@ -323,38 +323,6 @@ const baseStyles = `
     transform: translate3d(0, 0, 0);
   }
   
-  /* Call ID styling */
-  .call-id {
-    font-size: 0.85em;
-    opacity: 0.7;
-    font-weight: 400;
-    background-color: rgba(0, 0, 0, 0.05);
-    padding: 2px 6px;
-    border-radius: var(--border-radius-sm);
-    font-family: monospace;
-    flex-shrink: 0;
-    transition: opacity var(--transition-normal);
-    will-change: opacity;
-    transform: translate3d(0, 0, 0);
-  }
-  
-  /* Consolidated call ID theme styles */
-  .function-block.theme-light .call-id,
-  .function-block:not(.theme-dark) .call-id {
-    background-color: rgba(26, 115, 232, 0.1);
-    color: var(--light-text-secondary);
-  }
-  
-  .function-block.theme-dark .call-id {
-    background-color: rgba(138, 180, 248, 0.1);
-    color: var(--dark-text-secondary);
-  }
-  
-  .function-block:hover .call-id {
-    opacity: 1;
-    transform: scale(1.02) translate3d(0, 0, 0);
-  }
-  
   /* Optimized parameter styles */
   .param-name {
     font-weight: 500;
@@ -408,13 +376,6 @@ const baseStyles = `
     overflow-wrap: break-word !important;
   }
 
-  /* Ensure all text content in function results preserves newlines */
-  .function-result-text {
-    white-space: pre-wrap !important;
-    word-break: break-word !important;
-    overflow-wrap: break-word !important;
-  }
-  
   /* Optimized scrollbar styles */
   .param-value::-webkit-scrollbar {
     width: 6px;
@@ -875,10 +836,6 @@ const baseStyles = `
       padding: 10px var(--spacing-md);
       font-size: 12.5px;
     }
-    .call-id {
-      font-size: 0.8em;
-      padding: 2px 6px;
-    }
   }
   
   /* Optimized keyframe with transform3d */
@@ -891,10 +848,6 @@ const baseStyles = `
     position: relative;
   }
   
-  [data-smooth-updating] {
-    position: relative;
-  }
-
   /* Execution status accent on the block */
   .function-block.exec-running { border-left: 3px solid var(--light-primary); }
   .function-block.exec-success { border-left: 3px solid var(--light-success); }
@@ -971,7 +924,6 @@ const baseStyles = `
   .function-results-panel.collapsed .function-result-error { display: none; }
 
   .result-header { cursor: pointer; user-select: none; }
-  .result-callid { opacity: 0.55; font-family: var(--font-mono); font-size: 11px; }
   .result-meta   { opacity: 0.55; font-size: 11px; }
   .result-error-inline {
     color: var(--light-error);
@@ -995,7 +947,7 @@ const baseStyles = `
   /* ------------------------------------------------------------------
    * Minimal skin (last, so it wins): one quiet row per call
    *   [icon] name  description ............ [Run] [v]
-   * Params, raw call, results body and call ids live behind the toggle.
+   * Params, raw call and results body live behind the toggle.
    * Neutrals derive from currentColor so the card blends into any host.
    * ------------------------------------------------------------------ */
   .function-block {
@@ -1018,7 +970,6 @@ const baseStyles = `
   .function-block.exec-success,
   .function-block.exec-error,
   .function-block.auto-expanded { border-left-width: 1px !important; }
-  .function-block .function-name .call-id { display: none; }
 
   ${AISTUDIO.codeBlock.sel} .function-block {
     width: auto;
@@ -1170,7 +1121,6 @@ const baseStyles = `
   }
   .function-block .result-header:hover { background: var(--mcp-fill) !important; }
   .function-block .result-label { font-weight: 500; }
-  .function-block .result-callid { display: none; }
   .function-block .result-status-dot { width: 6px; height: 6px; }
   .function-block .result-copy-button {
     border: none;

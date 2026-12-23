@@ -12,9 +12,7 @@
  *   node scripts/ff-debug.mjs query "textarea, button" 20
  *   node scripts/ff-debug.mjs html ".prompt-box-container"
  *   node scripts/ff-debug.mjs shadow "#mcp-composer-bar-host" "button"
- *   node scripts/ff-debug.mjs screenshot /tmp/aistudio.png
  */
-import fs from 'node:fs';
 
 const BASE = `http://127.0.0.1:${process.env.DEV_DEBUG_PORT || 7082}`;
 const [command, ...args] = process.argv.slice(2);
@@ -43,15 +41,6 @@ async function main() {
   if (command === 'tabs') {
     const result = await postCmd({ action: 'tabs' });
     console.log(JSON.stringify(result, null, 2));
-    return;
-  }
-
-  if (command === 'screenshot') {
-    const outPath = args[0] || '/tmp/aistudio-debug.png';
-    const result = await postCmd({ action: 'screenshot' });
-    const base64 = String(result.dataUrl || '').replace(/^data:image\/png;base64,/, '');
-    fs.writeFileSync(outPath, Buffer.from(base64, 'base64'));
-    console.log(JSON.stringify({ saved: outPath, bytes: fs.statSync(outPath).size, tab: result.tab }, null, 2));
     return;
   }
 

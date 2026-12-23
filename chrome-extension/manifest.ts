@@ -42,19 +42,8 @@ const manifest = {
       run_at: 'document_idle',
     },
   ],
-  web_accessible_resources: [
-    {
-      resources: [
-        '*.js',
-        'content/*.js',
-        'icon-128.png',
-        'icon-48.png',
-        'icon-34.png',
-        'icon-16.png',
-      ],
-      matches: ['*://*.aistudio.google.com/*'],
-    },
-  ],
+  // Only the dev build needs it: its content script is a loader that imports the real one.
+  web_accessible_resources: [{ resources: ['content/*.js'], matches: ['*://*.aistudio.google.com/*'] }],
 } satisfies chrome.runtime.ManifestV3;
 
 export default manifest;

@@ -1,11 +1,6 @@
-import { CONFIG } from '../core/config';
+import { AISTUDIO } from '../../../aistudio/dom';
 import { renderFunctionCall, processedElements } from '../renderer/index';
 import { monitorNode, releaseRemovedBlocks } from './streamObserver';
-import { createLogger } from '@extension/shared/lib/logger';
-
-let functionCallObserver: MutationObserver | null = null;
-
-const logger = createLogger('MutationObserver');
 
 // element -> textContent at which renderFunctionCall last declined it (not a tool call).
 const nonToolText = new WeakMap<Element, string>();
@@ -13,8 +8,7 @@ const nonToolText = new WeakMap<Element, string>();
 /**
  * Render every tool call in the document that has no card yet
  */
-export const processFunctionCalls = (): number => {
-  let processedCount = 0;
+export const processFunctionCalls = (): void => {
   releaseRemovedBlocks();
 
   // If the host re-renders a code block (replacing its element), the old card is left with no source;
@@ -27,7 +21,7 @@ export const processFunctionCalls = (): number => {
     if (!document.querySelector(`[data-block-id="${sourceId}"]:not(.function-block)`)) card.remove();
   });
 
-  for (const element of document.querySelectorAll<HTMLElement>(CONFIG.toolCallSelector)) {
+  for (const element of document.querySelectorAll<HTMLElement>(AISTUDIO.codeBlockText.sel)) {
     if (!processedElements.has(element) && !element.closest('.function-block')) {
       // Ordinary code blocks never enter processedElements; skip re-parsing them until their text changes.
       const text = element.textContent ?? '';
@@ -36,15 +30,12 @@ export const processFunctionCalls = (): number => {
       const result = renderFunctionCall(element as HTMLPreElement);
       const blockId = element.getAttribute('data-block-id'); // assigned by renderFunctionCall
       if (result && blockId) {
-        processedCount++;
         monitorNode(element, blockId);
       } else if (!processedElements.has(element)) {
         nonToolText.set(element, text);
       }
     }
   }
-
-  return processedCount;
 };
 
 // Text of a tool call, possibly only its beginning. textContent is read once by
@@ -57,15 +48,12 @@ const hasCallPattern = (text: string, allowArray = false): boolean =>
  * Start direct monitoring of content for function calls
  */
 export const startDirectMonitoring = (): void => {
-  stopDirectMonitoring();
-
   // Process any existing function calls
   processFunctionCalls();
 
   // Create a mutation observer to watch for changes to the DOM
-  functionCallObserver = new MutationObserver(mutations => {
+  const observer = new MutationObserver(mutations => {
     let shouldProcess = false;
-    let potentialFunctionCall = false;
 
     for (const mutation of mutations) {
       // Per-block observers own already-monitored subtrees; the doc observer only needs
@@ -84,22 +72,19 @@ export const startDirectMonitoring = (): void => {
 
             // Cheapest checks first; querySelector stops at the first match (querySelectorAll walked all).
             if (
-              element.matches(CONFIG.toolCallSelector) ||
-              element.querySelector(CONFIG.toolCallSelector) ||
+              element.matches(AISTUDIO.codeBlockText.sel) ||
+              element.querySelector(AISTUDIO.codeBlockText.sel) ||
               hasCallPattern(element.textContent || '')
             ) {
-              potentialFunctionCall = true;
               shouldProcess = true;
               break;
             }
           } else if (node.nodeType === Node.TEXT_NODE && hasCallPattern(node.textContent || '')) {
-            potentialFunctionCall = true;
             shouldProcess = true;
             break;
           }
         }
       } else if (mutation.type === 'characterData' && hasCallPattern(mutation.target.textContent || '', true)) {
-        potentialFunctionCall = true;
         shouldProcess = true;
       }
 
@@ -107,9 +92,6 @@ export const startDirectMonitoring = (): void => {
     }
 
     if (shouldProcess) {
-      if (potentialFunctionCall && CONFIG.debug) {
-        logger.debug('Potential function call detected, processing DOM changes');
-      }
       // MutationObserver callbacks run before the next paint: rendering here (not after a
       // debounce) swaps raw call text for the card before it is ever painted. Already-rendered
       // blocks are skipped above, so this only scans until a new block gets its card.
@@ -118,24 +100,9 @@ export const startDirectMonitoring = (): void => {
   });
 
   // Configure the observer to watch for changes to the document
-  functionCallObserver.observe(document.body, {
+  observer.observe(document.body, {
     childList: true,
     subtree: true,
     characterData: true, // Also watch for text content changes
   });
-
-  if (CONFIG.debug) logger.debug('Direct monitoring started for function calls');
-};
-
-/**
- * Stop direct monitoring of content for function calls
- */
-const stopDirectMonitoring = (): void => {
-  // Disconnect the main mutation observer
-  if (functionCallObserver) {
-    functionCallObserver.disconnect();
-    functionCallObserver = null;
-  }
-
-  if (CONFIG.debug) logger.debug('Direct monitoring stopped for function calls');
 };

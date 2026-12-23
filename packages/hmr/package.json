@@ -27,9 +27,7 @@
     "@extension/tsconfig": "workspace:*",
     "@rollup/plugin-sucrase": "^5.1.0",
     "@types/ws": "^8.18.2",
-    "esm": "^3.2.25",
     "rollup": "^4.68.3",
-    "ts-node": "^10.9.2",
     "ws": "8.23.0"
   }
 }

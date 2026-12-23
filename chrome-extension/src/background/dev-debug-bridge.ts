@@ -56,14 +56,6 @@ async function handleDebugRequest(req: DebugRequest): Promise<unknown> {
     return { reloaded: true, tab: { id: tab.id, url: tab.url } };
   }
 
-  if (req.action === 'screenshot') {
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-    return {
-      dataUrl,
-      tab: { id: tab.id, title: tab.title, url: tab.url, active: tab.active },
-    };
-  }
-
   const response = await new Promise<any>((resolve, reject) => {
     const api = (globalThis as any).browser?.tabs?.sendMessage;
     if (typeof api === 'function') {
